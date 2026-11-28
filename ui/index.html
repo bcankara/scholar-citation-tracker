@@ -138,6 +138,43 @@
               <div id="miniCaption" class="caption secondary mini-caption"></div>
             </div>
           </div>
+          <div class="card chart-card countries-card" id="countriesCard" hidden>
+            <div class="card-head">
+              <div class="c-head-left">
+                <div class="body-strong" data-i18n="panel.countries_title"></div>
+                <span id="countriesCount" class="chip c-count-chip"></span>
+                <span id="countriesNewYear" class="chip c-newyear-chip" hidden></span>
+              </div>
+              <div class="card-tools">
+                <select id="countriesSort" class="input select c-sort" data-i18n-aria="panel.countries_sort" aria-label="Sort">
+                  <option value="first" data-i18n="panel.countries_sort_first"></option>
+                  <option value="count" data-i18n="panel.countries_sort_count"></option>
+                </select>
+                <button id="countriesOpenAn" class="btn btn-link" type="button"><span data-i18n="panel.countries_open_an"></span></button>
+              </div>
+            </div>
+            <div id="countriesBadges" class="c-badges"></div>
+            <div id="countriesMoreRow" class="c-more-row" hidden>
+              <button id="countriesMore" class="btn btn-link" type="button"></button>
+            </div>
+            <div id="countryDetail" class="c-detail" hidden>
+              <div class="c-detail-main">
+                <div id="cdFlag"></div>
+                <div class="c-detail-tx">
+                  <div class="c-detail-top">
+                    <span id="cdName" class="body-strong"></span>
+                    <span id="cdCount" class="chip pos"></span>
+                    <span id="cdFirst" class="caption secondary"></span>
+                  </div>
+                  <div id="cdPaper" class="caption secondary c-detail-paper"></div>
+                </div>
+              </div>
+              <div class="c-detail-actions">
+                <button id="cdViewCiting" class="btn" type="button"><span data-i18n="panel.countries_view_citing"></span></button>
+                <button id="cdClose" class="btn btn-icon" type="button" data-i18n-aria="scan.close" aria-label="Close"><span class="icon">&#xE711;</span></button>
+              </div>
+            </div>
+          </div>
           <div id="recentDoiHint" class="caption recent-hint" hidden></div>
         </div>
       </section>
@@ -588,6 +625,12 @@
             <label class="switch"><input type="checkbox" id="setAutoUpdate"><span class="switch-track"><span class="switch-thumb"></span></span><span class="switch-label" data-i18n-on="settings.on" data-i18n-off="settings.off"></span></label>
           </div>
 
+          <div class="scard">
+            <span class="icon sicon">&#xE767;</span>
+            <div class="stext"><div class="body" data-i18n="settings.country_sound_title"></div><div class="caption secondary" data-i18n="settings.country_sound_sub"></div></div>
+            <label class="switch"><input type="checkbox" id="setCountrySound"><span class="switch-track"><span class="switch-thumb"></span></span><span class="switch-label" data-i18n-on="settings.on" data-i18n-off="settings.off"></span></label>
+          </div>
+
           <div class="sactions"><button id="saveBtn" class="btn btn-primary"><span class="icon">&#xE74E;</span><span data-i18n="settings.save"></span></button></div>
 
           <div class="sgroup-title body-strong" data-i18n="settings.group_history"></div>
@@ -743,6 +786,11 @@
             <div class="stext"><div class="body">Fluent UI System Icons</div><p data-i18n="cred.icons_d"></p></div>
             <div class="sbtns"><button class="btn" type="button" data-lic="icons"><span data-i18n="cred.view_licence"></span></button><a href="#" class="btn btn-link ext-link" data-url="https://github.com/microsoft/fluentui-system-icons">GitHub</a></div>
           </div>
+          <div class="scard" id="credFlags">
+            <span class="icon sicon">&#xE774;</span>
+            <div class="stext"><div class="body">flag-icons</div><p data-i18n="cred.flags_d"></p></div>
+            <div class="sbtns"><button class="btn" type="button" data-lic="flags"><span data-i18n="cred.view_licence"></span></button><a href="#" class="btn btn-link ext-link" data-url="https://github.com/lipis/flag-icons">GitHub</a></div>
+          </div>
           <div class="scard" id="credSqlite">
             <span class="icon sicon">&#xE8B7;</span>
             <div class="stext"><div class="body">SQLite</div><p data-i18n="cred.sqlite_d"></p></div>
@@ -842,6 +890,32 @@
       <button id="scanStop" class="btn" type="button"><span class="icon">&#xE71A;</span><span id="scanStopText" data-i18n="scan.stop"></span></button>
     </div>
   </aside>
+  <div id="countryUnlockStage" class="c-unlock-stage" aria-live="polite" hidden>
+    <div id="cuCard" class="c-unlock-card">
+      <div class="c-unlock-top">
+        <span class="c-unlock-kicker" data-i18n="cu.kicker"></span>
+        <span id="cuStep" class="chip" hidden></span>
+      </div>
+      <div class="c-flag-stage-wrap">
+        <div id="cuRing" class="c-flag-ring"></div>
+        <div id="cuFlagWrap" class="c-flag-stage-box"></div>
+      </div>
+      <div class="c-unlock-body">
+        <div class="c-unlock-name-row">
+          <span id="cuName" class="subtitle"></span>
+          <span id="cuDelta" class="chip pos"></span>
+        </div>
+        <div id="cuSub" class="caption secondary"></div>
+      </div>
+      <div id="cuCascadeBar" class="c-cascade-bar" hidden>
+        <div class="bar-track"><div class="bar-fill" id="cuProgress"></div></div>
+        <div class="c-cascade-actions">
+          <button id="cuPause" type="button" class="btn"></button>
+          <button id="cuSkip" type="button" class="btn btn-link"><span data-i18n="cu.skip"></span></button>
+        </div>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="tooltip" class="tooltip" hidden></div>
   <script src="icons.js"></script>
@@ -852,6 +926,7 @@
   <script src="citers-lib.js"></script>
   <script src="yearheat.js"></script>
   <script src="citers.js"></script>
+  <script src="country-unlock.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

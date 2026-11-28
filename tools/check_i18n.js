@@ -15,7 +15,7 @@ for (const k of Object.keys(dict.tr)) if (!(k in dict.en)) fail(`key only in tr:
 for (const k of Object.keys(dict.en)) if (!(k in dict.tr)) fail(`key only in en: ${k}`);
 
 const used = new Set();
-for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "index.html"]) {
+for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "country-unlock.js", "index.html"]) {
   const text = fs.readFileSync(path.join(ui, f), "utf8");
   for (const m of text.matchAll(/\bt\(\s*["'`]([a-z0-9_.]+)["'`]/g)) used.add(m[1]);
   for (const m of text.matchAll(/data-(?:i18n(?:-[a-z]+)?|hk)="([a-z0-9_.]+)"/g)) used.add(m[1]);

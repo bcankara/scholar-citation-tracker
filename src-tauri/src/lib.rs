@@ -296,7 +296,15 @@ fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        let _ = app.emit("window-shown", ());
     }
+}
+
+#[tauri::command]
+fn window_visible(app: AppHandle) -> bool {
+    app.get_webview_window("main")
+        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+        .unwrap_or(false)
 }
 
 fn open_folder(app: &AppHandle, dir: &Path) -> CmdResult<()> {
@@ -853,6 +861,17 @@ async fn get_citing_works(state: State<'_, AppState>) -> CmdResult<Vec<db::Citin
         Ok(rows)
     })
     .await
+}
+
+#[tauri::command]
+async fn get_panel_countries(state: State<'_, AppState>) -> CmdResult<db::PanelCountries> {
+    let year = Local::now().year();
+    with_db(&state, move |conn| db::panel_countries(conn, year)).await
+}
+
+#[tauri::command]
+async fn mark_countries_seen(state: State<'_, AppState>, codes: Vec<String>) -> CmdResult<()> {
+    with_db(&state, move |conn| db::mark_countries_seen(conn, &codes)).await
 }
 
 /// The period / article filter of the "Citing works" tab of the Analysis page: `from` / `to` are
@@ -1432,6 +1451,7 @@ pub fn run() {
             set_backdrop,
             set_theme,
             platform,
+            window_visible,
             get_overview,
             get_series,
             get_articles,
@@ -1463,6 +1483,8 @@ pub fn run() {
             reset_article_override,
             get_health,
             get_citing_works,
+            get_panel_countries,
+            mark_countries_seen,
             get_citers_meta,
             get_citers_countries,
             get_citers_institutions,

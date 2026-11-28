@@ -34,6 +34,7 @@
     E73E: '<path d="M3.2 8.4 6.4 11.6 12.8 4.6"/>', // scan step done
     E74D: '<path d="M2.8 4.4h10.4"/><path d="M6.4 4.4V2.9c0-.3.2-.5.5-.5h2.2c.3 0 .5.2.5.5v1.5"/><path d="M4.2 4.4v8.4c0 .5.4.9.9.9h5.8c.5 0 .9-.4.9-.9V4.4"/><path d="M6.8 7v4.4M9.2 7v4.4"/>', // delete history, uninstall
     E74E: '<path d="M2.6 3.4c0-.4.4-.8.8-.8h7.4l2.6 2.6v7.4c0 .4-.4.8-.8.8H3.4c-.4 0-.8-.4-.8-.8z"/><path d="M5.2 2.6v3.6h5.2V2.6"/><path d="M5.2 13.4V9.6h5.6v3.8"/>', // Save
+    E767: '<path d="M2.4 6.2h2.8l3.4-2.8v9.2L5.2 9.8H2.4z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8M12.8 3.8a5.8 5.8 0 0 1 0 8.4"/>', // Sound
     E768: '<path fill="currentColor" stroke="none" d="M5.2 3.1 12.3 8l-7.1 4.9z"/>', // Start, Run now
     E76B: '<path d="M9.8 3.4 5.2 8l4.6 4.6"/>', // previous month / year
     E76C: '<path d="M6.2 3.4 10.8 8l-4.6 4.6"/>', // next month / year

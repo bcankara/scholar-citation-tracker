@@ -61,6 +61,13 @@
     firstDay: null,
     nc: { events: [], unread: 0, open: false, seen: new Set() },
     nav: { stack: [], keep: false, depth: 0, tok: 0 },
+    panelCountries: null,
+    countrySort: "first",
+    countrySelected: null,
+    countryExpanded: false,
+    countryNewSession: new Set(),
+    countryHidden: new Set(),
+    countryUnlockChecking: false,
   };
 
   state.cal.month = new Date().getFullYear() + "-" + String(new Date().getMonth() + 1).padStart(2, "0");
@@ -145,7 +152,7 @@
     state.changes.clear();
     const jobs = [
       loadOverview(), loadSeries(), loadArticles(), loadLog(), loadBfInfo(), loadHealth(),
-      loadNext(), loadCiting(), loadDist(), loadRecent(), loadTrend(), loadVisit(), loadBudget(),
+      loadNext(), loadCiting(), loadDist(), loadRecent(), loadTrend(), loadVisit(), loadBudget(), loadPanelCountries(),
     ];
     if (state.page === "analysis" || state.page === "report" || state.analysis) jobs.push(loadAnalysis());
     if (state.page === "analysis") jobs.push(loadRisers());
@@ -414,7 +421,7 @@
     $("#emptyState").hidden = none || has || ov === null;
     $("#panelData").hidden = none || !has;
     renderVisit();
-    if (none || !has) { Charts.disposeIn($("#miniCard")); return; }
+    if (none || !has) { Charts.disposeIn($("#miniCard")); $("#countriesCard").hidden = true; return; }
     const s = ov.snapshot;
     const d = ov.deltas;
     const z = { today: 0, d7: 0, d30: 0 };
@@ -428,6 +435,139 @@
     ].join("");
     renderMini();
     renderRecent();
+    renderPanelCountries();
+  }
+
+  const COUNTRIES_COLLAPSE = 24;
+  const countryRunner = window.CountryUnlock.createRunner({
+    getCountryName: (code) => window.COUNTRIES.name(code, window.I18N.lang),
+    formatNumber: (n) => nf.format(n),
+    formatDate: (date, prec) => fmtCitingDate(date, prec),
+    soundEnabled: () => state.settings?.country_sound !== false,
+    t: (k, p) => t(k, p),
+    toast: (m) => toast(m, false),
+    onPrepareTile: (code) => renderPanelCountries(code, null),
+    getTargetFlagEl: (code) => $(`#countriesBadges [data-code="${CSS.escape(code)}"] .flag-box`),
+    onRevealTile: (code, landed) => {
+      state.countryHidden.delete(code);
+      state.countryNewSession.add(code);
+      renderPanelCountries(null, landed ? code : null);
+    },
+    onMarkSeen: (codes) => {
+      if (state.panelCountries?.pending) {
+        const drop = new Set(codes);
+        state.panelCountries.pending = state.panelCountries.pending.filter((c) => !drop.has(c));
+      }
+      invoke("mark_countries_seen", { codes }).catch(() => {});
+    },
+    onFinish: () => { maybePlayCountryUnlocks(); },
+  });
+
+  async function loadPanelCountries() {
+    const res = await safe(() => invoke("get_panel_countries"), null);
+    state.panelCountries = res;
+    if (res && !countryRunner.isActive()) {
+      state.countryHidden = new Set(res.pending || []);
+    }
+    renderPanelCountries();
+    maybePlayCountryUnlocks();
+  }
+
+  function renderPanelCountries(pendingCode = null, landedCode = null) {
+    const card = $("#countriesCard");
+    if (!card) return;
+    const pc = state.panelCountries;
+    if (noProfile() || !state.overview?.snapshot || !pc || !pc.countries?.length) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+
+    const visible = pc.countries.filter((c) => !state.countryHidden.has(c.code) || c.code === pendingCode);
+    const sorted = [...visible].sort((a, b) => state.countrySort === "count"
+      ? (b.count - a.count || a.first_date.localeCompare(b.first_date) || a.code.localeCompare(b.code))
+      : (a.first_date.localeCompare(b.first_date) || a.code.localeCompare(b.code)));
+
+    $("#countriesCount").textContent = t(visible.length === 1 ? "panel.countries_count_1" : "panel.countries_count", { n: nf.format(visible.length) });
+    const newYr = visible.filter((c) => c.is_this_year).length;
+    const nyEl = $("#countriesNewYear");
+    nyEl.hidden = newYr <= 0;
+    if (newYr > 0) nyEl.textContent = t("panel.countries_new_year", { n: nf.format(newYr) });
+    $("#countriesSort").value = state.countrySort;
+
+    const showAll = state.countryExpanded || countryRunner.isActive();
+    const shown = showAll ? sorted : sorted.slice(0, COUNTRIES_COLLAPSE);
+    const lang = window.I18N.lang;
+
+    $("#countriesBadges").innerHTML = shown.map((c) => {
+      const pending = c.code === pendingCode ? " tile-pending" : "";
+      const landed = c.code === landedCode ? " tile-landed" : "";
+      const active = c.code === state.countrySelected ? " active" : "";
+      const isNew = state.countryNewSession.has(c.code) || c.is_this_year;
+      return `<button type="button" class="c-badge${pending}${landed}${active}" data-code="${esc(c.code)}">${window.CountryUnlock.flagHtml(c.code, "flag-sm")}<span class="c-badge-name">${esc(window.COUNTRIES.name(c.code, lang))}</span><span class="c-badge-n${isNew ? " is-new" : ""}">${nf.format(c.count)}</span></button>`;
+    }).join("");
+
+    const extra = sorted.length - COUNTRIES_COLLAPSE;
+    const moreRow = $("#countriesMoreRow");
+    if (extra > 0 && !countryRunner.isActive()) {
+      moreRow.hidden = false;
+      $("#countriesMore").textContent = state.countryExpanded
+        ? t("panel.countries_less")
+        : t("panel.countries_more", { n: nf.format(extra) });
+    } else {
+      moreRow.hidden = true;
+    }
+
+    renderCountryDetail();
+  }
+
+  function renderCountryDetail() {
+    const box = $("#countryDetail");
+    const list = state.panelCountries?.countries || [];
+    const c = state.countrySelected ? list.find((x) => x.code === state.countrySelected && !state.countryHidden.has(x.code)) : null;
+    if (!c) {
+      box.hidden = true;
+      return;
+    }
+    const lang = window.I18N.lang;
+    $("#cdFlag").innerHTML = window.CountryUnlock.flagHtml(c.code, "flag-md");
+    $("#cdName").textContent = window.COUNTRIES.name(c.code, lang);
+    $("#cdCount").textContent = t(c.count === 1 ? "panel.countries_cites_1" : "panel.countries_cites", { n: nf.format(c.count) });
+    const first = c.first_date ? fmtCitingDate(c.first_date, c.first_precision) : "—";
+    const meta = [t("panel.countries_first", { date: first }), c.first_institution].filter(Boolean);
+    $("#cdFirst").textContent = meta.join(" · ");
+    $("#cdPaper").textContent = c.first_title || "";
+    $("#cdPaper").hidden = !c.first_title;
+    box.hidden = false;
+  }
+
+  async function maybePlayCountryUnlocks() {
+    if (state.countryUnlockChecking || countryRunner.isActive() || document.hidden || state.page !== "panel" || $("#panelData").hidden) return;
+    const pc = state.panelCountries;
+    if (!pc || !pc.pending?.length) return;
+    const pendingSet = new Set(pc.pending.filter((code) => state.countryHidden.has(code)));
+    if (!pendingSet.size) return;
+    state.countryUnlockChecking = true;
+    try {
+      const visible = await safe(() => invoke("window_visible"), false);
+      if (!visible || document.hidden || state.page !== "panel" || $("#panelData").hidden || countryRunner.isActive()) return;
+      const latest = state.panelCountries;
+      if (!latest || !latest.pending?.length) return;
+      const latestPending = new Set(latest.pending.filter((code) => state.countryHidden.has(code)));
+      const items = latest.countries.filter((c) => latestPending.has(c.code));
+      if (!items.length) return;
+      countryRunner.run(items, !!latest.is_initial_cascade);
+    } finally {
+      state.countryUnlockChecking = false;
+    }
+  }
+
+  function showCitingForCountry(code) {
+    go(() => {
+      Object.assign(state.cw, { article: "", query: "", shown: 200, country: code || "", venue: "", date: "", period: null, type: "", oa: "", field: "", noSelf: false, sort: "date" });
+      $("#citingSearch").value = "";
+      showPage("citing");
+    });
   }
 
   // ------------------------------------------------------------ "since your last visit" sentence
@@ -1126,6 +1266,7 @@
     $("#setAutostart").checked = s.autostart;
     $("#setNotify").checked = s.notify;
     $("#setWeekly").checked = s.weekly_summary !== false;
+    $("#setCountrySound").checked = s.country_sound !== false;
     $("#setAutoUpdate").checked = s.auto_update !== false;
     $("#setDirText").textContent = state.dirPending ?? s.data_dir;
   }
@@ -1147,6 +1288,8 @@
       autostart: $("#setAutostart").checked,
       notify: $("#setNotify").checked,
       weekly_summary: $("#setWeekly").checked,
+      country_sound: $("#setCountrySound").checked,
+      backdrop: state.settings.backdrop !== false,
       auto_update: $("#setAutoUpdate").checked,
     };
     const hadProfile = !!state.settings.profile_id;
@@ -2457,7 +2600,10 @@
     if (!state.nav.keep) state.nav.stack.length = 0;
     state.page = name;
     // charts are created per page and disposed when it is left
-    if (prev !== name) Charts.disposeIn($("#page-" + prev));
+    if (prev !== name) {
+      Charts.disposeIn($("#page-" + prev));
+      if (prev === "panel") countryRunner.cancel();
+    }
     if (name === "settings") loadBfInfo();
     if (name === "credits" && prev !== "credits") state.credFrom = prev === "help" ? "help" : "settings";
     $$(".nav-item").forEach((b) => b.classList.toggle("selected", b.dataset.page === name || (name === "credits" && b.dataset.page === "settings")));
@@ -2465,7 +2611,7 @@
     hideTip();
     renderVisit();
     renderBudget();
-    if (name === "panel") { renderMini(); renderRecent(); }
+    if (name === "panel") { renderMini(); renderRecent(); renderPanelCountries(); maybePlayCountryUnlocks(); }
     if (name === "articles") loadArticles();
     if (name !== "articles") $("#doiBar").hidden = true;
     if (name === "log") loadLog();
@@ -2544,7 +2690,7 @@
   }
 
   // ------------------------------------------------------------ notification centre
-  const NC_ICON = { scholar: "\uE77B", citing: "\uE716", update: "\uE895", health: "\uE7BA", budget: "\uE916" };
+  const NC_ICON = { scholar: "\uE77B", citing: "\uE716", country: "\uE774", update: "\uE895", health: "\uE7BA", budget: "\uE916" };
 
   async function loadEvents() {
     const r = await safe(() => invoke("get_events"), null);
@@ -2603,6 +2749,12 @@
         if (d.total > items.length) lines.push(`<div class="nc-more">${esc(t("nc.citing_more", { n: nf.format(d.total - items.length) }))}</div>`);
         return { icon: NC_ICON.citing, title: t("nc.citing", { n: nf.format(d.total) }), nav: "citing", lines };
       }
+      case "country": {
+        const code = String(d.code || "").toUpperCase();
+        const name = window.COUNTRIES.name(code, window.I18N.lang);
+        const sub = [d.institution, d.title].filter(Boolean).join(" · ");
+        return { icon: NC_ICON.country, flagCode: code, title: t("nc.country", { name }), sub, nav: "country", key: code, lines: [] };
+      }
       case "update": return { icon: NC_ICON.update, title: t("nc.update", { version: d.version || "" }), sub: t("nc.update_sub"), nav: "update", lines: [] };
       case "health": return { icon: NC_ICON.health, warn: true, title: t("nc.health"), sub: t("nc.health_sub"), nav: "health", lines: [] };
       case "budget": return { icon: NC_ICON.budget, warn: true, title: t("nc.budget"), sub: t("nc.budget_sub"), nav: "budget", lines: [] };
@@ -2627,7 +2779,8 @@
       if (!v) continue;
       const label = ncDayLabel(e.at);
       if (label !== day) { day = label; html += `<div class="nc-day" role="heading" aria-level="3">${esc(label)}</div>`; }
-      html += `<div class="nc-ev${nc.seen.has(e.id) ? " unread" : ""}"><button type="button" class="nc-hd" data-nc="${v.nav}"><span class="icon nc-ic${v.warn ? " warn" : ""}">${v.icon}</span><span class="nc-tx"><span class="nc-t">${esc(v.title)}</span>${v.sub ? `<span class="nc-s">${esc(v.sub)}</span>` : ""}</span><span class="nc-time">${esc(fmtTime(e.at))}</span></button>${v.lines.length ? `<div class="nc-lines">${v.lines.join("")}</div>` : ""}</div>`;
+      const lead = v.flagCode ? window.CountryUnlock.flagHtml(v.flagCode, "flag-xs nc-flag") : `<span class="icon nc-ic${v.warn ? " warn" : ""}">${v.icon}</span>`;
+      html += `<div class="nc-ev${nc.seen.has(e.id) ? " unread" : ""}"><button type="button" class="nc-hd" data-nc="${v.nav}"${v.key ? ` data-key="${esc(v.key)}"` : ""}>${lead}<span class="nc-tx"><span class="nc-t">${esc(v.title)}</span>${v.sub ? `<span class="nc-s">${esc(v.sub)}</span>` : ""}</span><span class="nc-time">${esc(fmtTime(e.at))}</span></button>${v.lines.length ? `<div class="nc-lines">${v.lines.join("")}</div>` : ""}</div>`;
     }
     $("#ncList").innerHTML = html || `<div class="nc-empty">${esc(t("nc.empty"))}</div>`;
   }
@@ -2656,6 +2809,7 @@
       if (what === "article") openArticle(key);
       else if (what === "articles") showPage("articles");
       else if (what === "citing") showCitingFor(key || "");
+      else if (what === "country") showCitingForCountry(key || "");
       else if (what === "update") {
         showPage("settings");
         setTimeout(() => { const el = $("#aboutTitle"); if (el) el.scrollIntoView({ block: "center" }); }, 150);
@@ -2778,7 +2932,7 @@
     licOpener = null;
   }
   const LIC_FILES = {
-    app: ["MIT", "licenses/app-MIT.txt"], icons: ["Fluent UI System Icons (MIT)", "licenses/fluentui-system-icons-MIT.txt"], ne: ["Natural Earth", "vendor/LICENSE-natural-earth.txt"],
+    app: ["MIT", "licenses/app-MIT.txt"], icons: ["Fluent UI System Icons (MIT)", "licenses/fluentui-system-icons-MIT.txt"], flags: ["flag-icons (MIT)", "licenses/flag-icons-MIT.txt"], ne: ["Natural Earth", "vendor/LICENSE-natural-earth.txt"],
     echarts: ["Apache ECharts", "vendor/LICENSE-echarts.txt"], "echarts-notice": ["Apache ECharts", "vendor/NOTICE-echarts.txt"], "echarts-d3": ["d3 (BSD-3-Clause, in ECharts)", "vendor/LICENSE-d3.txt"],
   };
   async function openLicense(kind, opener) {
@@ -2918,6 +3072,19 @@
     $("#recentAll").addEventListener("click", async () => { state.recentAll = !state.recentAll; await loadRecent(); });
     $("#recentCard").addEventListener("click", (e) => panelActions(e));
     $("#miniOpen").addEventListener("click", () => { state.an.range = "12m"; openAnalysis("trend"); });
+    $("#countriesSort").addEventListener("change", (e) => { state.countrySort = e.target.value; renderPanelCountries(); });
+    $("#countriesOpenAn").addEventListener("click", () => { openAnalysis("citers"); });
+    $("#countriesMore").addEventListener("click", () => { state.countryExpanded = !state.countryExpanded; renderPanelCountries(); });
+    $("#countriesBadges").addEventListener("click", (e) => {
+      const b = e.target.closest(".c-badge[data-code]");
+      if (!b) return;
+      state.countrySelected = state.countrySelected === b.dataset.code ? null : b.dataset.code;
+      renderPanelCountries();
+    });
+    $("#cdViewCiting").addEventListener("click", () => { if (state.countrySelected) showCitingForCountry(state.countrySelected); });
+    $("#cdClose").addEventListener("click", () => { state.countrySelected = null; renderPanelCountries(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) maybePlayCountryUnlocks(); });
+    window.addEventListener("focus", () => maybePlayCountryUnlocks());
     $("#visitSummary").addEventListener("click", (e) => {
       const b = e.target.closest("[data-go]");
       if (!b) return;
@@ -3190,6 +3357,7 @@
     });
     await listen("update-available", (e) => { state.update = e.payload; renderUpdate(); });
     await listen("events-changed", loadEvents);
+    await listen("window-shown", () => maybePlayCountryUnlocks());
     await listen("update-progress", (e) => {
       const p = e.payload;
       if (p.done) { updateProgressUi(t("update.installing"), 100); return; }
@@ -3205,7 +3373,7 @@
     });
     await listen("backfill-updated", async () => {
       state.bf.clear();
-      const jobs = [loadBfInfo(), loadTrend(), loadCiting(), loadDist(), loadNext(), loadRecent(), loadArticles(), loadVisit()];
+      const jobs = [loadBfInfo(), loadTrend(), loadCiting(), loadDist(), loadNext(), loadRecent(), loadArticles(), loadVisit(), loadPanelCountries()];
       if (state.page === "analysis" || state.page === "report" || state.analysis) jobs.push(loadAnalysis());
       if (state.page === "analysis") jobs.push(loadRisers());
       await Promise.all(jobs);

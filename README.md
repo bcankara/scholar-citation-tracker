@@ -11,7 +11,7 @@ The interface is available in **English** and **Turkish**. On first launch the l
 ## Highlights
 
 - Reads your public Scholar profile at a low rate and keeps the history (total, h-index, i10-index, per-article counts) in a local SQLite database.
-- A dashboard that says in one sentence what changed since your last visit.
+- A dashboard that says in one sentence what changed since your last visit, and celebrates each newly cited country with a flag reveal and chime in a **Countries** badge tray.
 - A calendar of Scholar changes and, with historical data on, of citing works by exact publication date, plus a heatmap of all years.
 - A continuous trend line with a year-end forecast range and a goal, the fastest-rising articles, and h / i10 over time.
 - A "Citing works" analysis by country (world map), institution, venue and publisher, field, publication type, open access and language, who cites you (self, co-author, external) and influential citations.
@@ -26,7 +26,7 @@ All screenshots show invented demonstration data.
 
 ### Dashboard
 
-One sentence says what changed since your last visit. Below it: the four totals, the latest changes grouped by day and a 12-month history.
+One sentence says what changed since your last visit. Below it: the four totals, the latest changes grouped by day, a 12-month history and a **Countries** badge collection that celebrates each newly cited country with a short reveal and chime (plus first-citation details on click).
 
 <img src="docs/images/en-panel.png" alt="Dashboard with a sentence on what changed, four totals, recent changes and a 12-month history" width="100%">
 
@@ -436,6 +436,8 @@ The same list is in the app (Settings > About > Licences and credits), where eve
 ### Libraries, icons and fonts
 
 The application icon is based on Fluent UI System Icons by Microsoft (MIT License).
+
+Country flags on the Dashboard, in the unlock reveal and in the Notification centre come from [flag-icons](https://github.com/lipis/flag-icons) 7.6.0 (MIT License), bundled offline in `ui/vendor/flags/` with its licence in `ui/licenses/flag-icons-MIT.txt`.
 
 Charts are drawn with [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache License 2.0), bundled in `ui/vendor/` with its license and notice (`echarts.min.js`, SHA-256 `e84270bd0cd5bdf60fefc26d00c2a391cb2e81f4d26a7a9ee16185a54773a3cf`, from the npm registry package `echarts@5.5.1`); it works offline and nothing is loaded from a CDN.
 

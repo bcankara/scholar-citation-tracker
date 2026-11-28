@@ -1,0 +1,361 @@
+"use strict";
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img && img.classList && img.classList.contains("flag-img")) {
+      const box = img.closest(".flag-box");
+      if (box) box.classList.add("flag-err");
+    }
+  }, true);
+
+  function flagHtml(code, cls) {
+    const c = String(code || "").trim().toUpperCase();
+    const lc = c.toLowerCase();
+    const valid = /^[a-z]{2}$/.test(lc);
+    if (!valid) {
+      return `<span class="flag-box flag-err ${esc(cls || "")}" data-code="${esc(c)}"><span class="flag-fallback">${esc(c || "?")}</span></span>`;
+    }
+    return `<span class="flag-box ${esc(cls || "")}" data-code="${esc(c)}"><img class="flag-img" src="vendor/flags/${lc}.svg" alt="" loading="lazy"><span class="flag-fallback">${esc(c)}</span></span>`;
+  }
+
+  let audioCtx = null;
+  function getAudio(enabled) {
+    if (!enabled) return null;
+    try {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      return audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  function playSparkleChime(stepIdx, enabled) {
+    const ctx = getAudio(enabled);
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+      const base = pentatonic[stepIdx % pentatonic.length];
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.linearRampToValueAtTime(0.11, now + 0.015);
+      master.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+      master.connect(ctx.destination);
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = "sine";
+      osc1.frequency.setValueAtTime(base, now);
+      osc1.frequency.exponentialRampToValueAtTime(base * 1.5, now + 0.14);
+      osc1.connect(master);
+      osc1.start(now);
+      osc1.stop(now + 0.45);
+
+      const osc2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      osc2.type = "triangle";
+      osc2.frequency.setValueAtTime(base * 2, now + 0.04);
+      g2.gain.setValueAtTime(0.35, now + 0.04);
+      osc2.connect(g2);
+      g2.connect(master);
+      osc2.start(now + 0.04);
+      osc2.stop(now + 0.36);
+    } catch { /* audio blocked or unavailable */ }
+  }
+
+  function playLandTick(enabled) {
+    const ctx = getAudio(enabled);
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.055, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+      g.connect(ctx.destination);
+
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(660, now + 0.06);
+      osc.connect(g);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    } catch { /* audio blocked or unavailable */ }
+  }
+
+  function flyFlagToTarget(code, count, startRect, endRect, durationMs) {
+    return new Promise((resolve) => {
+      const clone = document.createElement("div");
+      clone.className = "c-flying-flag";
+      clone.style.left = `${startRect.left}px`;
+      clone.style.top = `${startRect.top}px`;
+      clone.style.width = `${startRect.width}px`;
+      clone.style.height = `${startRect.height}px`;
+      clone.innerHTML = `${flagHtml(code, "flag-fill")}<span class="c-flying-pill">+${count}</span>`;
+      document.body.appendChild(clone);
+
+      const dx = (endRect.left + endRect.width / 2) - (startRect.left + startRect.width / 2);
+      const dy = (endRect.top + endRect.height / 2) - (startRect.top + startRect.height / 2);
+      const arcLift = Math.max(24, Math.min(68, Math.abs(dy) * 0.25));
+      const cpX = dx * 0.45;
+      const cpY = Math.min(0, dy) - arcLift;
+
+      const startTime = performance.now();
+      function step(now) {
+        if (!clone.isConnected) { resolve(); return; }
+        const rawT = Math.min(1, (now - startTime) / durationMs);
+        const t = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+        const omt = 1 - t;
+
+        const x = 2 * omt * t * cpX + t * t * dx;
+        const y = 2 * omt * t * cpY + t * t * dy;
+        const w = startRect.width + (endRect.width - startRect.width) * t;
+        const h = startRect.height + (endRect.height - startRect.height) * t;
+
+        clone.style.width = `${w}px`;
+        clone.style.height = `${h}px`;
+        clone.style.transform = `translate3d(${x + (startRect.width - w) / 2}px, ${y + (startRect.height - h) / 2}px, 0)`;
+
+        if (rawT < 1) requestAnimationFrame(step);
+        else {
+          clone.remove();
+          resolve();
+        }
+      }
+      requestAnimationFrame(step);
+    });
+  }
+
+  function createRunner(opts) {
+    let runId = 0;
+    let active = false;
+    let paused = false;
+    let pauseResolver = null;
+    let queue = [];
+    let currentIdx = 0;
+    let wired = false;
+
+    const sleep = (ms, id) => new Promise((r) => setTimeout(() => r(runId === id), ms));
+
+    async function waitIfPaused(id) {
+      while (paused && runId === id) {
+        await new Promise((r) => { pauseResolver = r; });
+      }
+      return runId === id;
+    }
+
+    function hideStage() {
+      const stage = $("#countryUnlockStage");
+      if (stage) stage.hidden = true;
+    }
+
+    function cleanupClones() {
+      document.querySelectorAll(".c-flying-flag").forEach((el) => el.remove());
+    }
+
+    function cancel() {
+      runId++;
+      active = false;
+      paused = false;
+      if (pauseResolver) { pauseResolver(); pauseResolver = null; }
+      queue = [];
+      hideStage();
+      cleanupClones();
+    }
+
+    function showStage(country, stepText, isCascade, pct) {
+      const stage = $("#countryUnlockStage");
+      const stepEl = $("#cuStep");
+      if (stepText) {
+        stepEl.textContent = stepText;
+        stepEl.hidden = false;
+      } else {
+        stepEl.hidden = true;
+      }
+
+      const wrap = $("#cuFlagWrap");
+      wrap.classList.remove("c-flag-sheen");
+      wrap.innerHTML = flagHtml(country.code, "flag-lg");
+      void wrap.offsetWidth;
+      wrap.classList.add("c-flag-sheen");
+
+      const ring = $("#cuRing");
+      ring.style.animation = "none";
+      void ring.offsetWidth;
+      ring.style.animation = "";
+
+      $("#cuName").textContent = opts.getCountryName(country.code);
+      const n = country.count || 1;
+      $("#cuDelta").textContent = opts.t(n === 1 ? "cu.delta_1" : "cu.delta", { n: opts.formatNumber(n) });
+
+      const first = opts.formatDate(country.first_date, country.first_precision);
+      const subParts = [opts.t("panel.countries_first", { date: first }), country.first_institution].filter(Boolean);
+      $("#cuSub").textContent = subParts.join(" · ");
+
+      const bar = $("#cuCascadeBar");
+      if (isCascade) {
+        bar.hidden = false;
+        $("#cuProgress").style.width = `${pct}%`;
+        $("#cuPause").textContent = opts.t(paused ? "cu.resume" : "cu.pause");
+      } else {
+        bar.hidden = true;
+      }
+
+      stage.hidden = false;
+    }
+
+    async function skipAll() {
+      if (!active) return;
+      const id = ++runId;
+      paused = false;
+      if (pauseResolver) { pauseResolver(); pauseResolver = null; }
+      hideStage();
+      cleanupClones();
+
+      const remaining = queue.slice(currentIdx);
+      queue = [];
+      if (!remaining.length) {
+        active = false;
+        opts.onFinish();
+        return;
+      }
+
+      const codes = remaining.map((c) => c.code);
+      opts.onMarkSeen(codes);
+
+      for (let i = 0; i < remaining.length; i++) {
+        if (runId !== id) return;
+        const c = remaining[i];
+        opts.onRevealTile(c.code, true);
+        playLandTick(opts.soundEnabled());
+        await sleep(80, id);
+      }
+      if (runId === id) {
+        active = false;
+        opts.onFinish();
+        opts.toast(opts.t("cu.done_toast", { n: opts.formatNumber(codes.length) }));
+      }
+    }
+
+    function wireOnce() {
+      if (wired) return;
+      wired = true;
+      $("#cuPause").addEventListener("click", () => {
+        paused = !paused;
+        $("#cuPause").textContent = opts.t(paused ? "cu.resume" : "cu.pause");
+        if (!paused && pauseResolver) {
+          pauseResolver();
+          pauseResolver = null;
+        }
+      });
+      $("#cuSkip").addEventListener("click", skipAll);
+    }
+
+    async function run(items, isCascade) {
+      if (!items || !items.length) return;
+      wireOnce();
+      const id = ++runId;
+      active = true;
+      paused = false;
+      queue = [...items];
+      currentIdx = 0;
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const total = items.length;
+
+      for (let i = 0; i < total; i++) {
+        if (runId !== id) return;
+        if (!(await waitIfPaused(id))) return;
+
+        currentIdx = i;
+        const c = items[i];
+        const stepText = isCascade ? `${i + 1} / ${total}` : null;
+        const pct = Math.round(((i + 1) / total) * 100);
+
+        playSparkleChime(i, opts.soundEnabled());
+        showStage(c, stepText, isCascade, pct);
+
+        const holdMs = !isCascade
+          ? (reduced ? 720 : 950)
+          : reduced
+            ? 380
+            : (total > 20 ? 320 : i >= 8 ? 480 : 720);
+
+        if (!(await sleep(holdMs, id))) return;
+        if (!(await waitIfPaused(id))) return;
+
+        if (reduced) {
+          hideStage();
+          opts.onRevealTile(c.code, true);
+          opts.onMarkSeen([c.code]);
+          playLandTick(opts.soundEnabled());
+          if (i < total - 1 && !(await sleep(140, id))) return;
+          continue;
+        }
+
+        opts.onPrepareTile(c.code);
+
+        const card = $("#countriesCard");
+        if (card) {
+          const rect = card.getBoundingClientRect();
+          if (rect.bottom > window.innerHeight || rect.top < 0) {
+            card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            if (!(await sleep(160, id))) return;
+          }
+        }
+
+        const startEl = $("#cuFlagWrap");
+        const endEl = opts.getTargetFlagEl(c.code);
+        const startRect = startEl ? startEl.getBoundingClientRect() : null;
+        const endRect = endEl ? endEl.getBoundingClientRect() : null;
+
+        hideStage();
+        if (startRect && endRect && endRect.width > 0) {
+          const flightMs = !isCascade ? 460 : (total > 20 ? 230 : i >= 8 ? 300 : 420);
+          await flyFlagToTarget(c.code, c.count || 1, startRect, endRect, flightMs);
+          if (runId !== id) return;
+        }
+
+        opts.onRevealTile(c.code, true);
+        opts.onMarkSeen([c.code]);
+        playLandTick(opts.soundEnabled());
+
+        if (i < total - 1) {
+          const gapMs = total > 20 ? 55 : i >= 8 ? 85 : 140;
+          if (!(await sleep(gapMs, id))) return;
+        }
+      }
+
+      if (runId === id) {
+        hideStage();
+        queue = [];
+        active = false;
+        opts.onFinish();
+        if (isCascade) {
+          opts.toast(opts.t("cu.done_toast", { n: opts.formatNumber(total) }));
+        }
+      }
+    }
+
+    return {
+      isActive: () => active,
+      cancel,
+      run,
+    };
+  }
+
+  window.CountryUnlock = {
+    flagHtml,
+    playSparkleChime,
+    playLandTick,
+    createRunner,
+  };
+})();

@@ -11,7 +11,7 @@ Arayüz **Türkçe** ve **İngilizce** olarak sunulur. İlk açılışta dil, i�
 ## Öne çıkanlar
 
 - Herkese açık Scholar profilinizi düşük sıklıkla okur; geçmişi (toplam, h-indeksi, i10-indeksi, makale bazlı sayılar) yerel bir SQLite veritabanında saklar.
-- Son ziyaretinizden beri neyin değiştiğini tek cümleyle söyleyen bir panel.
+- Son ziyaretinizden beri neyin değiştiğini tek cümleyle söyleyen bir panel ve ilk kez atıf alınan her ülkeyi bayrak açılış efekti ve sesiyle kutlayan **Ülkeler** rozet koleksiyonu.
 - Scholar değişikliklerinin, geçmiş veriler açıksa atıf yapan yayınların kesin yayın tarihine göre takvimi ve tüm yılların ısı haritası.
 - Yıl sonu tahmin aralığı ve hedefle birlikte kesintisiz eğilim çizgisi, en hızlı yükselen makaleler, zaman içinde h ve i10.
 - Atıf yapanların ülke (dünya haritası), kurum, yayın yeri ve yayıncı, alan, yayın türü, açık erişim ve dile göre çözümlemesi; kimlerin atıf yaptığı (öz, ortak yazar, dış) ve etkili atıflar.
@@ -26,7 +26,7 @@ Tüm ekran görüntülerinde uydurma gösterim verisi vardır.
 
 ### Panel
 
-Tek bir cümle, son ziyaretinizden beri neyin değiştiğini söyler. Altında dört toplam, güne göre gruplanmış son değişiklikler ve 12 aylık geçmiş yer alır.
+Tek bir cümle, son ziyaretinizden beri neyin değiştiğini söyler. Altında dört toplam, güne göre gruplanmış son değişiklikler, 12 aylık geçmiş ve ilk kez atıf alınan her ülkeyi kısa bir açılış efekti ve sesiyle kutlayan **Ülkeler** rozet koleksiyonu yer alır (rozete tıklayınca ilk atıf ayrıntıları açılır).
 
 <img src="docs/images/tr-panel.png" alt="Neyin değiştiğini söyleyen cümle, dört toplam, son değişiklikler ve 12 aylık geçmişle Panel" width="100%">
 
@@ -436,6 +436,8 @@ Aynı liste uygulamanın içinde de vardır (Ayarlar > Hakkında > Lisanslar ve 
 ### Kitaplıklar, simge ve yazı tipleri
 
 Uygulama simgesi, Microsoft'un Fluent UI System Icons (MIT Lisansı) çalışmasını temel alır.
+
+Panel'deki, açılış efektindeki ve Bildirim Merkezi'ndeki ülke bayrakları [flag-icons](https://github.com/lipis/flag-icons) 7.6.0 (MIT Lisansı) setindendir; lisansı (`ui/licenses/flag-icons-MIT.txt`) ile birlikte `ui/vendor/flags/` altında çevrimdışı paketlidir.
 
 Grafikler [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache Lisansı 2.0) ile çizilir; lisansı ve bildirimiyle birlikte `ui/vendor/` içinde paketlidir (`echarts.min.js`, SHA-256 `e84270bd0cd5bdf60fefc26d00c2a391cb2e81f4d26a7a9ee16185a54773a3cf`, npm kayıt defterindeki `echarts@5.5.1` paketinden); çevrimdışı çalışır, hiçbir şey CDN'den yüklenmez.
 

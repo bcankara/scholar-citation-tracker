@@ -19,7 +19,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use anyhow::Result;
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -2378,6 +2378,11 @@ pub fn start_as(app: &AppHandle, sh: &Arc<Shared>, mode: Mode, user: bool) -> St
         });
         let stores_citing = !matches!(mode, Mode::Article(_));
         let is_refresh = mode == Mode::Refresh;
+        let before_countries = if stores_citing {
+            db::open(&path).and_then(|c| db::distinct_country_codes(&c)).unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
         let unenriched_before = db::open(&path).and_then(|c| db::unenriched_rows(&c)).unwrap_or(0);
         let mut result = run_articles(&path, mode, &http, &lang, &settings.orcid, &on_progress).await;
         // The daily refresh also looks up again the articles OpenAlex did not have last time,
@@ -2431,6 +2436,30 @@ pub fn start_as(app: &AppHandle, sh: &Arc<Shared>, mode: Mode, user: bool) -> St
                 if let Some(data) = citing_event_data(sum) {
                     let (ev_app, ev_path) = (app.clone(), path.clone());
                     let _ = tauri::async_runtime::spawn_blocking(move || events::record(&ev_app, &ev_path, "citing", "", &data)).await;
+                }
+                if stores_citing {
+                    let (ev_app, ev_path) = (app.clone(), path.clone());
+                    let before = before_countries.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        if let Ok(conn) = db::open(&ev_path) {
+                            if let Ok(panel) = db::panel_countries(&conn, Local::now().year()) {
+                                for c in panel.countries {
+                                    if !before.contains(&c.code) {
+                                        let data = serde_json::json!({
+                                            "code": c.code,
+                                            "count": c.count,
+                                            "first_date": c.first_date,
+                                            "precision": c.first_precision,
+                                            "title": c.first_title,
+                                            "institution": c.first_institution,
+                                        });
+                                        events::record(&ev_app, &ev_path, "country", &c.code, &data);
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    .await;
                 }
                 if settings.notify {
                     notify_new_citing(&app, &lang, sum);

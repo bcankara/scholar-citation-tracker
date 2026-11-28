@@ -266,7 +266,7 @@ pub fn clear_backfill(conn: &mut Connection) -> Result<()> {
         "DELETE FROM article_matches;
          DELETE FROM backfill_citations;
          DELETE FROM backfill_runs;
-         DELETE FROM app_state WHERE key='last_citing_refresh';",
+         DELETE FROM app_state WHERE key IN ('last_citing_refresh','countries_seen');",
     )?;
     tx.commit()?;
     Ok(())
@@ -1691,6 +1691,7 @@ pub fn article_backfill(conn: &Connection, key: &str) -> Result<ArticleBackfill>
 pub const STATE_GOAL: &str = "goal_citations";
 pub const STATE_WEEKLY: &str = "weekly_summary_week";
 pub const STATE_REFRESH: &str = "last_citing_refresh";
+pub const STATE_COUNTRIES_SEEN: &str = "countries_seen";
 /// Last refresh run that tried to fill older rows: `timestamp|unenriched before|unenriched after`.
 pub const STATE_ENRICH_TRY: &str = "last_enrich_attempt";
 /// Set once the 1.1.1 clean-up (matches made with the retired second source) has run.
@@ -1908,6 +1909,223 @@ pub fn distinct_citing_works(conn: &Connection) -> Result<Vec<DistRow>> {
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PanelCountry {
+    pub code: String,
+    pub count: usize,
+    pub first_date: String,
+    pub first_precision: String,
+    pub first_title: String,
+    pub first_institution: String,
+    pub is_this_year: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PanelCountries {
+    pub countries: Vec<PanelCountry>,
+    pub pending: Vec<String>,
+    pub is_initial_cascade: bool,
+}
+
+fn valid_country_code(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.len() == 2 && t.bytes().all(|b| b.is_ascii_alphabetic()) {
+        Some(t.to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+pub fn distinct_country_codes(conn: &Connection) -> Result<std::collections::HashSet<String>> {
+    let mut st = conn.prepare("SELECT countries FROM backfill_citations WHERE countries <> ''")?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = std::collections::HashSet::new();
+    for row in rows {
+        for part in row?.split(',') {
+            if let Some(c) = valid_country_code(part) {
+                out.insert(c);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn parse_first_institution(institutions_json: &str, country_code: &str, venue: &str) -> String {
+    if !institutions_json.is_empty() {
+        if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(institutions_json) {
+            let mut fallback = String::new();
+            for item in &arr {
+                let name = item.get("n").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if name.is_empty() {
+                    continue;
+                }
+                if fallback.is_empty() {
+                    fallback = name.to_string();
+                }
+                let c = item.get("c").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if c.eq_ignore_ascii_case(country_code) {
+                    return name.to_string();
+                }
+            }
+            if !fallback.is_empty() {
+                return fallback;
+            }
+        }
+    }
+    venue.trim().to_string()
+}
+
+pub fn panel_countries(conn: &Connection, current_year: i32) -> Result<PanelCountries> {
+    struct WorkAgg {
+        date: String,
+        precision: String,
+        title: String,
+        countries: String,
+        institutions: String,
+        venue: String,
+    }
+
+    let mut st = conn.prepare(
+        "SELECT citing_id, citing_date, date_precision, citing_title, countries, institutions, venue
+         FROM backfill_citations
+         WHERE countries <> ''",
+    )?;
+    let mut works: std::collections::HashMap<String, WorkAgg> = std::collections::HashMap::new();
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
+            r.get::<_, String>(6)?,
+        ))
+    })?;
+    for row in rows {
+        let (cid, date, prec, title, countries, institutions, venue) = row?;
+        works
+            .entry(cid)
+            .and_modify(|w| {
+                if !date.is_empty() && (w.date.is_empty() || date < w.date) {
+                    w.date = date.clone();
+                    w.precision = prec.clone();
+                }
+                if w.title.is_empty() && !title.is_empty() {
+                    w.title = title.clone();
+                }
+                if w.countries.is_empty() && !countries.is_empty() {
+                    w.countries = countries.clone();
+                }
+                if w.institutions.is_empty() && !institutions.is_empty() {
+                    w.institutions = institutions.clone();
+                }
+                if w.venue.is_empty() && !venue.is_empty() {
+                    w.venue = venue.clone();
+                }
+            })
+            .or_insert(WorkAgg { date, precision: prec, title, countries, institutions, venue });
+    }
+
+    struct CountryAgg {
+        count: usize,
+        first_date: String,
+        first_precision: String,
+        first_title: String,
+        first_institutions: String,
+        first_venue: String,
+        first_cid: String,
+    }
+
+    let mut by_country: std::collections::HashMap<String, CountryAgg> = std::collections::HashMap::new();
+    for (cid, w) in works {
+        let mut work_codes = std::collections::BTreeSet::new();
+        for part in w.countries.split(',') {
+            if let Some(code) = valid_country_code(part) {
+                work_codes.insert(code);
+            }
+        }
+        for code in work_codes {
+            by_country
+                .entry(code)
+                .and_modify(|a| {
+                    a.count += 1;
+                    let earlier = !w.date.is_empty()
+                        && (a.first_date.is_empty()
+                            || w.date < a.first_date
+                            || (w.date == a.first_date && cid < a.first_cid));
+                    if earlier {
+                        a.first_date = w.date.clone();
+                        a.first_precision = w.precision.clone();
+                        a.first_title = w.title.clone();
+                        a.first_institutions = w.institutions.clone();
+                        a.first_venue = w.venue.clone();
+                        a.first_cid = cid.clone();
+                    }
+                })
+                .or_insert_with(|| CountryAgg {
+                    count: 1,
+                    first_date: w.date.clone(),
+                    first_precision: w.precision.clone(),
+                    first_title: w.title.clone(),
+                    first_institutions: w.institutions.clone(),
+                    first_venue: w.venue.clone(),
+                    first_cid: cid.clone(),
+                });
+        }
+    }
+
+    let year_prefix = current_year.to_string();
+    let mut countries: Vec<PanelCountry> = by_country
+        .into_iter()
+        .map(|(code, a)| {
+            let is_this_year = !a.first_date.is_empty() && a.first_date.starts_with(&year_prefix);
+            let first_institution = parse_first_institution(&a.first_institutions, &code, &a.first_venue);
+            PanelCountry {
+                code,
+                count: a.count,
+                first_date: a.first_date,
+                first_precision: a.first_precision,
+                first_title: a.first_title,
+                first_institution,
+                is_this_year,
+            }
+        })
+        .collect();
+    countries.sort_by(|a, b| a.first_date.cmp(&b.first_date).then(a.code.cmp(&b.code)));
+
+    let seen_raw = get_state(conn, STATE_COUNTRIES_SEEN)?;
+    let seen: std::collections::HashSet<String> = seen_raw
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .filter_map(valid_country_code)
+        .collect();
+    let pending: Vec<String> = countries
+        .iter()
+        .filter(|c| !seen.contains(&c.code))
+        .map(|c| c.code.clone())
+        .collect();
+    let is_initial_cascade = seen_raw.is_none() && pending.len() > 1;
+
+    Ok(PanelCountries { countries, pending, is_initial_cascade })
+}
+
+pub fn mark_countries_seen(conn: &Connection, codes: &[String]) -> Result<()> {
+    let mut seen: std::collections::BTreeSet<String> = get_state(conn, STATE_COUNTRIES_SEEN)?
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(valid_country_code)
+        .collect();
+    for raw in codes {
+        if let Some(c) = valid_country_code(raw) {
+            seen.insert(c);
+        }
+    }
+    let joined: Vec<String> = seen.into_iter().collect();
+    set_state(conn, STATE_COUNTRIES_SEEN, &joined.join(","))
 }
 
 /// Start of a local calendar day expressed in UTC.
@@ -3065,6 +3283,81 @@ mod tests {
         assert_eq!(count(&conn, "app_state"), 0);
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn panel_countries_deduplicates_works_and_orders_chronologically() {
+        let mut conn = mem();
+        let w1 = CitingRecord {
+            citing_title: "InSAR Subsidence".into(),
+            countries: "TR, US".into(),
+            institutions: r#"[{"i":"I1","n":"ITU","c":"TR"},{"i":"I2","n":"Stanford","c":"US"}]"#.into(),
+            venue: "Remote Sensing".into(),
+            ..cite("W1", "2023-05-10", "day")
+        };
+        let w2 = CitingRecord {
+            citing_title: "Alpine Kinematics".into(),
+            countries: "DE".into(),
+            institutions: r#"[{"i":"I3","n":"GFZ Potsdam","c":"DE"}]"#.into(),
+            venue: "JGR".into(),
+            ..cite("W2", "2026-03", "month")
+        };
+        let w3 = CitingRecord {
+            citing_title: "Earlier US Work".into(),
+            countries: "us".into(),
+            institutions: String::new(),
+            venue: "IEEE TGRS".into(),
+            ..cite("W3", "2022-09-04", "day")
+        };
+        store_backfill_article(&mut conn, &mrec("k1", Some("openalex")), t("2026-11-28T10:00:00Z"), &[w1.clone(), w2])
+            .expect("k1");
+        store_backfill_article(&mut conn, &mrec("k2", Some("openalex")), t("2026-11-28T10:00:00Z"), &[w1, w3])
+            .expect("k2");
+
+        let pc = panel_countries(&conn, 2026).expect("pc");
+        let codes: Vec<&str> = pc.countries.iter().map(|c| c.code.as_str()).collect();
+        assert_eq!(codes, vec!["US", "TR", "DE"]);
+
+        assert_eq!(pc.countries[0].count, 2);
+        assert_eq!(pc.countries[0].first_date, "2022-09-04");
+        assert_eq!(pc.countries[0].first_institution, "IEEE TGRS");
+        assert!(!pc.countries[0].is_this_year);
+
+        assert_eq!(pc.countries[1].count, 1);
+        assert_eq!(pc.countries[1].first_institution, "ITU");
+
+        assert_eq!(pc.countries[2].count, 1);
+        assert_eq!(pc.countries[2].first_precision, "month");
+        assert!(pc.countries[2].is_this_year);
+    }
+
+    #[test]
+    fn panel_countries_upgrade_cascade_and_incremental_seen() {
+        let mut conn = mem();
+        let w1 = CitingRecord { countries: "TR,US".into(), ..cite("W1", "2024-01-10", "day") };
+        store_backfill_article(&mut conn, &mrec("k1", Some("openalex")), t("2026-11-28T10:00:00Z"), &[w1]).expect("k1");
+
+        let initial = panel_countries(&conn, 2026).expect("initial");
+        assert_eq!(initial.pending, vec!["TR", "US"]);
+        assert!(initial.is_initial_cascade);
+
+        mark_countries_seen(&conn, &["tr".into()]).expect("mark tr");
+        let mid = panel_countries(&conn, 2026).expect("mid");
+        assert_eq!(mid.pending, vec!["US"]);
+        assert!(!mid.is_initial_cascade);
+
+        mark_countries_seen(&conn, &["US".into()]).expect("mark us");
+        let done = panel_countries(&conn, 2026).expect("done");
+        assert!(done.pending.is_empty());
+
+        let w2 = CitingRecord { countries: "JP".into(), ..cite("W2", "2026-04-01", "day") };
+        store_backfill_article(&mut conn, &mrec("k2", Some("openalex")), t("2026-11-28T11:00:00Z"), &[w2]).expect("k2");
+        let added = panel_countries(&conn, 2026).expect("added");
+        assert_eq!(added.pending, vec!["JP"]);
+        assert!(!added.is_initial_cascade);
+
+        clear_backfill(&mut conn).expect("clear");
+        assert!(get_state(&conn, STATE_COUNTRIES_SEEN).expect("state").is_none());
     }
 
     /// Developer helper: `DEMO_DIR=... cargo test seed_demo -- --ignored` fills a demo database.
