@@ -17,6 +17,7 @@
   /* Drawn on a 16 x 16 grid. The comment on each line is the control it belongs to, not
      the Microsoft icon name, because that is what decides whether the shape is right. */
   var PATHS = {
+    E7C1: '<path d="M4 14V2.4"/><path d="M4 3h8.2l-2 3 2 3H4"/>', // Journey (flag)
     E192: '<circle cx="5.4" cy="10.6" r="2.6"/><path d="M7.3 8.7 13.4 2.6"/><path d="M10.8 5.2l1.5 1.5M12.3 3.7l1.5 1.5"/>', // API key
     E70D: '<path d="M3.4 6.2 8 10.8l4.6-4.6"/>', // sort descending
     E70E: '<path d="M3.4 9.8 8 5.2l4.6 4.6"/>', // sort ascending

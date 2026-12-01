@@ -1,0 +1,138 @@
+/* The Journey page. The map is drawn straight on the page background: no card, no frame, no
+   fill of its own. Ink is the text colour at low opacity (dark ink on the light theme, light ink on
+   the dark one); the paper colour (--surf) is only used to hide what lies behind a drawn shape. */
+.journey { --surf: var(--solid-bg); --po: .78; display: flex; flex-direction: column; }
+:root[data-theme="dark"] .journey { --po: .68; }
+.journey-stage { position: relative; height: clamp(300px, calc(100vh - 262px), 840px); }
+.journey-scroll {
+  position: absolute; inset: 0; overflow: auto; line-height: 0; cursor: grab; outline: none; scrollbar-width: none; overflow-anchor: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%), linear-gradient(to bottom, transparent 0, #000 40px, #000 calc(100% - 40px), transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%), linear-gradient(to bottom, transparent 0, #000 40px, #000 calc(100% - 40px), transparent 100%);
+  mask-composite: intersect;
+}
+.journey-scroll::-webkit-scrollbar { width: 0; height: 0; }
+.journey-scroll.dragging { cursor: grabbing; }
+.journey-scroll:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 4px; }
+.journey-canvas { display: flex; min-width: 100%; min-height: 100%; }
+#jr-svg { display: block; flex: none; margin: auto; --sb: 1; --tb: 1; --dash: 7 5; user-select: none; }
+/* the bottom strip: helm, ship's log, zoom knobs and the title, all in the ink of the map */
+.journey-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 22px; margin: 2px 2px 0; min-height: 74px; }
+.journey-logwrap { position: relative; align-self: center; }
+.log-btn svg { width: 34px; height: 34px; }
+.k-r2.solid { stroke-dasharray: none; stroke-width: 1.1; }
+.log-pop, .wp-card { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 4; width: 262px; padding: 12px 14px 16px 22px; background-color: var(--solid-bg); border: 1px solid color-mix(in srgb, var(--text) 55%, transparent); border-left: 3px dotted color-mix(in srgb, var(--text) 55%, transparent); transform: rotate(-1.2deg); outline: none;
+  background-image: repeating-linear-gradient(to bottom, transparent 0 25px, color-mix(in srgb, var(--text) 14%, transparent) 25px 26px);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), 93% 100%, 85% calc(100% - 6px), 76% 100%, 66% calc(100% - 7px), 57% 100%, 47% calc(100% - 5px), 37% 100%, 27% calc(100% - 7px), 17% 100%, 8% calc(100% - 5px), 0 calc(100% - 7px));
+  animation: log-in .18s ease-out; }
+.wp-card { left: 0; top: 0; bottom: auto; width: 256px; padding: 10px 14px 16px 20px; pointer-events: none; z-index: 5; }
+.wp-t { font: italic 700 18px/24px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text); }
+.wp-d, .wp-k { font: italic 13px/19px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text-2); }
+.wp-n { margin-top: 4px; font: italic 14.5px/20px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text); }
+#jr-svg .wm { cursor: pointer; outline: none; }
+#jr-svg .wm:focus-visible .hit, #jr-svg .wm.on .hit { stroke: var(--accent); stroke-width: 1.6px; stroke-dasharray: 3 3; }
+@keyframes log-in { from { opacity: 0; transform: rotate(-1.2deg) translateY(6px); } to { opacity: 1; transform: rotate(-1.2deg); } }
+.log-cap { display: block; font: italic 12px/18px Georgia, "Palatino Linotype", Cambria, serif; letter-spacing: 2px; color: var(--text-2); }
+.journey-line { margin: 4px 0 0; font: italic 16px/26px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text); }
+.journey-line p { margin: 0; }
+.journey-line b { font-weight: 700; color: var(--text); }
+.journey-zoom { align-self: center; display: flex; align-items: center; gap: 6px; }
+.ink-knob, .ink-tab { border: 0; background: transparent; cursor: pointer; color: var(--text); padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.ink-knob svg { transition: transform .16s ease-out; }
+.ink-knob:hover svg { transform: rotate(25deg) scale(1.08); }
+.ink-knob:focus-visible, .ink-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.k-r1, .k-r2, .k-sym { fill: none; stroke: var(--text); stroke-opacity: .75; stroke-width: 1.4; stroke-linecap: round; }
+.k-r2 { stroke-width: .7; stroke-dasharray: 2 2.2; }
+.k-sym { stroke-width: 1.8; stroke-opacity: .9; }
+.k-sym.thick { stroke-width: 3; }
+.ink-tab { gap: 6px; padding: 2px 10px 2px 6px; border-radius: 14px; font: italic 600 15px/20px Georgia, "Palatino Linotype", Cambria, serif; border-bottom: 1px solid color-mix(in srgb, var(--text) 55%, transparent); }
+.ink-tab:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.journey-title { margin-left: auto; align-self: center; font: italic 28px/34px Georgia, "Palatino Linotype", Cambria, serif; letter-spacing: 1.5px; color: var(--text); opacity: .8; }
+
+/* the helm: two steering wheels (same ink as the map) set the year's goals */
+.helm-group { display: flex; align-items: center; gap: 12px; }
+.helm-title { align-self: center; font: italic 15px/18px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text-2); max-width: 90px; }
+.helm-slot-wrap { position: relative; }
+.helm-tip { position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%); width: 230px; padding: 7px 10px; background: var(--solid-bg); border: 1px solid color-mix(in srgb, var(--text) 60%, transparent); border-radius: 3px; font: italic 13px/18px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text); text-align: center; opacity: 0; pointer-events: none; transition: opacity .18s ease; z-index: 3; box-shadow: 2px 2px 0 color-mix(in srgb, var(--text) 18%, transparent); }
+.helm-slot-wrap:hover .helm-tip, .helm-slot-wrap:focus-within .helm-tip { opacity: 1; }
+.helm-slot { display: flex; align-items: center; gap: 8px; min-width: 150px; }
+.helm-txt { display: flex; flex-direction: column; align-items: flex-start; }
+.helm-label { font: italic 12px/14px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text-2); }
+.helm { width: 68px; height: 68px; flex: none; border-radius: 50%; cursor: grab; outline: none; touch-action: none; user-select: none; }
+.helm.turning { cursor: grabbing; }
+.helm:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.helm svg { display: block; overflow: visible; width: 68px; height: 68px; }
+.hw-rot { transition: transform .16s ease-out; }
+.helm.turning .hw-rot { transition: none; }
+.hw-ring, .hw-spoke, .hw-knob, .hw-hub { fill: none; stroke: var(--text); stroke-opacity: .72; stroke-width: 1.4; stroke-linecap: round; }
+.hw-ring.thin { stroke-width: .7; stroke-opacity: .5; }
+.hw-knob { fill: var(--solid-bg); }
+.hw-hub { fill: var(--solid-bg); stroke-width: 1.6; }
+.hw-dot, .hw-pointer { fill: var(--accent); stroke: none; }
+.hw-top { fill: var(--accent); stroke: var(--accent); stroke-width: 1; }
+.helm-val { font: italic 700 20px/24px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text); min-height: 24px; font-variant-numeric: tabular-nums; }
+.helm-edit { width: 84px; height: 26px; text-align: center; }
+.helm-msg { align-self: center; min-width: 90px; max-width: 200px; min-height: 20px; opacity: 0; transition: opacity .5s ease; font: italic 14px/20px Georgia, "Palatino Linotype", Cambria, serif; color: var(--text-2); }
+.helm-msg.show { opacity: 1; transition-duration: .15s; }
+.helm-msg.bad { color: var(--neg); }
+
+/* ink: the colour is --text, the strength comes from --po; --sb thickens lines when zoomed out */
+#jr-svg .ln, #jr-svg .ln2, #jr-svg .nl, #jr-svg .rp, #jr-svg .wv, #jr-svg .fl, #jr-svg .wc, #jr-svg .rt, #jr-svg .hl, #jr-svg .tr, #jr-svg .trk, #jr-svg .dt { fill: none; stroke: var(--text); stroke-linecap: round; stroke-linejoin: round; }
+#jr-svg .ln { stroke-width: calc(1px * var(--sb)); stroke-opacity: calc(var(--po) * .8); }
+#jr-svg .ln2 { stroke-width: calc(1.5px * var(--sb)); stroke-opacity: calc(var(--po) * .9); }
+#jr-svg .tr { stroke-width: calc(.65px * var(--sb)); stroke-opacity: calc(var(--po) * .75); }
+#jr-svg .nl { stroke-width: calc(.6px * var(--sb)); stroke-opacity: calc(var(--po) * .7); }
+#jr-svg .hl { stroke-width: .6px; stroke-opacity: calc(var(--po) * .8); }
+#jr-svg .fl { stroke-width: calc(.55px * var(--sb)); stroke-opacity: calc(var(--po) * .5); }
+#jr-svg .rp { stroke-width: calc(.8px * var(--sb)); }
+#jr-svg .wv { stroke-width: calc(.7px * var(--sb)); stroke-opacity: calc(var(--po) * .6); }
+#jr-svg .dt { stroke-width: calc(1.2px * var(--sb)); stroke-opacity: calc(var(--po) * .55); }
+#jr-svg .trk { stroke-width: calc(1.3px * var(--sb)); stroke-dasharray: var(--dash); stroke-opacity: calc(var(--po) * .85); }
+#jr-svg .rt { stroke-width: calc(2.2px * var(--sb)); stroke-dasharray: var(--dash); stroke-linecap: butt; stroke-opacity: calc(var(--po) + .12); }
+#jr-svg .halo { fill: none; stroke: var(--surf); stroke-opacity: .85; stroke-width: calc(7px * var(--sb)); stroke-linecap: round; }
+#jr-svg .ink { fill: none; stroke: var(--accent); stroke-width: calc(3.4px * var(--sb)); stroke-linecap: butt; stroke-dasharray: var(--dash); }
+#jr-svg .mk { fill: none; stroke: #fff; stroke-width: 24px; stroke-linecap: butt; stroke-dasharray: 0 1000; }
+#jr-svg .cap, #jr-svg .lab, #jr-svg .ttl, #jr-svg .wn, #jr-svg .note, #jr-svg .fl-t { font-family: Georgia, "Palatino Linotype", Cambria, serif; }
+#jr-svg .cap { font-size: calc(var(--fs) * 1px * var(--tb)); letter-spacing: calc(var(--ls) * 1px); fill: var(--text); fill-opacity: calc(var(--po) + .1); paint-order: stroke; stroke: var(--surf); stroke-width: 4px; stroke-linejoin: round; }
+#jr-svg .cap.sm { font-size: calc(var(--fs) * 1px); }
+#jr-svg .lab { font-style: italic; font-size: calc(var(--fs) * 1px); fill: var(--text); fill-opacity: calc(var(--po) + .1); }
+#jr-svg .ttl { font-style: italic; font-size: 38px; fill: var(--text); fill-opacity: .8; letter-spacing: 1.5px; }
+#jr-svg .wc { stroke-width: calc(1.4px * var(--sb)); stroke-opacity: calc(var(--po) + .1); }
+#jr-svg .wc.done { stroke: var(--accent); stroke-opacity: 1; stroke-width: calc(1.8px * var(--sb)); }
+#jr-svg .wc.fut { stroke-width: calc(.8px * var(--sb)); }
+#jr-svg .wn { font-style: italic; font-weight: 700; font-size: calc(15.5px * var(--tb)); fill: var(--text); fill-opacity: 1; paint-order: stroke; stroke: var(--surf); stroke-width: calc(5px * var(--tb)); stroke-linejoin: round; stroke-opacity: .92; }
+#jr-svg .wn.dn { fill: var(--accent); fill-opacity: 1; }
+#jr-svg .wn.keep { font-size: calc(15.5px * var(--tbw, 1)); stroke-width: calc(5px * var(--tbw, 1)); }
+#jr-svg .wn.nx { font-size: calc(20px * var(--tbw, 1)); font-weight: 700; fill: var(--accent); fill-opacity: 1; }
+#jr-svg .nxt { fill: none; stroke: var(--accent); stroke-width: calc(1.8px * var(--sb)); stroke-linecap: round; }
+#jr-svg .nxt.thin { stroke-width: calc(.9px * var(--sb)); }
+#jr-svg .nxt-d { fill: var(--accent); }
+#jr-svg .hit { fill: transparent; stroke: none; }
+#jr-svg .pulse { fill: var(--accent); fill-opacity: .16; stroke: var(--accent); stroke-opacity: .5; stroke-width: 1px; transform-box: fill-box; transform-origin: center; animation: jr-pulse 2.6s ease-out infinite; pointer-events: none; }
+#jr-svg .pin { fill: var(--accent); stroke: var(--accent); stroke-width: 1px; }
+#jr-svg .pin-d { fill: var(--surf); }
+#jr-svg .ship-hull { fill: var(--surf); stroke: var(--accent); stroke-width: 2.4px; stroke-linejoin: round; }
+#jr-svg .ship-sail { fill: var(--accent); fill-opacity: .22; stroke: var(--accent); stroke-width: 2.2px; stroke-linejoin: round; stroke-linecap: round; }
+#jr-svg .ship-flag { fill: var(--accent); stroke: var(--accent); stroke-width: 1.6px; }
+#jr-svg .note { font-style: italic; font-size: calc(16px * var(--tb)); fill: var(--accent); font-weight: 600; paint-order: stroke; stroke: var(--surf); stroke-width: 4px; }
+#jr-svg .fl-t { font-style: italic; font-weight: 600; font-size: 14px; fill: var(--text); fill-opacity: 1; paint-order: stroke; stroke: var(--surf); stroke-width: 4px; stroke-linejoin: round; }
+#jr-svg .pole { stroke-opacity: .9; stroke-width: calc(1.6px * var(--sb)); }
+#jr-svg .flag { stroke: var(--text); stroke-opacity: .8; stroke-width: calc(1px * var(--sb)); stroke-linejoin: round; fill-opacity: .6; }
+#jr-svg .flag { fill: var(--accent); fill-opacity: .85; }
+#jr-svg .pen.done .flag { fill-opacity: 1; }
+#jr-svg .pole-foot { fill: var(--text); stroke: none; }
+@keyframes jr-pulse { 0% { transform: scale(.8); opacity: .9; } 100% { transform: scale(2); opacity: 0; } }
+@keyframes jr-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* ink-in: the marks and the pennants appear as the ink reaches them (--at is the place of a mark in percent of the route) */
+#jr-svg.inking .wm.done:not(.old) { animation: jr-in .35s both; animation-delay: max(0ms, calc(var(--ink-ms) * ((var(--at) - var(--ink-from)) / (var(--ink-to) - var(--ink-from))))); }
+#jr-svg.inking .cur, #jr-svg.inking .pens, #jr-svg.inking .wm.next { animation: jr-in .45s both; animation-delay: var(--ink-ms); }
+@media (prefers-reduced-motion: reduce) {
+  .hw-rot,   .ink-knob:hover svg { transform: none; }
+    #jr-svg .pulse { animation: none; opacity: .5; }
+  #jr-svg.inking .wm, #jr-svg.inking .cur, #jr-svg.inking .pens { animation: none; }
+}
+
+/* the whole map in view: only the large names and the main numbers stay */
+.journey.far #jr-svg .wn.keep { transform: translateY(calc((var(--tbw, 1) - 1) * -9px)); }
+.journey.far #jr-svg .cap.sm, .journey.far #jr-svg .wn:not(.keep), .journey.far #jr-svg .fl-t { display: none; }

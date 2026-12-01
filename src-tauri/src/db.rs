@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS snapshots(
     since_year INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_snapshots_fetched ON snapshots(fetched_at);
+CREATE INDEX IF NOT EXISTS idx_snapshots_profile_fetched ON snapshots(profile_id, fetched_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS articles(
     article_key TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -122,6 +123,16 @@ CREATE TABLE IF NOT EXISTS article_overrides(
 CREATE TABLE IF NOT EXISTS app_state(
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS journey_profiles(
+    profile_id TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS journey_unlocks(
+    profile_id TEXT NOT NULL,
+    threshold INTEGER NOT NULL,
+    observed_at TEXT,
+    seen INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(profile_id, threshold)
 );
 CREATE TABLE IF NOT EXISTS app_events(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -248,6 +259,8 @@ pub fn clear_all(conn: &mut Connection) -> Result<()> {
          DELETE FROM backfill_citations;
          DELETE FROM backfill_runs;
          DELETE FROM article_overrides;
+         DELETE FROM journey_unlocks;
+         DELETE FROM journey_profiles;
          DELETE FROM app_events;
          DELETE FROM app_state;",
     )?;
@@ -307,12 +320,24 @@ fn snap_from_row(r: &Row) -> rusqlite::Result<Snapshot> {
 }
 
 /// Inserts a complete snapshot in a single transaction and returns its id.
+#[cfg(test)]
 pub fn insert_snapshot(
     conn: &mut Connection,
     profile_id: &str,
     fetched_at: DateTime<Utc>,
     data: &ProfileData,
 ) -> Result<i64> {
+    insert_snapshot_tracked(conn, profile_id, fetched_at, data).map(|(id, _)| id)
+}
+
+/// Like `insert_snapshot`, and also returns the journey waypoints this snapshot reached for the
+/// first time (each one already has its "goal" entry in the notification centre).
+pub fn insert_snapshot_tracked(
+    conn: &mut Connection,
+    profile_id: &str,
+    fetched_at: DateTime<Utc>,
+    data: &ProfileData,
+) -> Result<(i64, Vec<i64>)> {
     let when = ts(fetched_at);
     let tx = conn.transaction()?;
     let s = &data.stats;
@@ -325,6 +350,7 @@ pub fn insert_snapshot(
         ],
     )?;
     let sid = tx.last_insert_rowid();
+    let reached = record_journey_unlocks(&tx, profile_id, sid, s.cit_all, fetched_at)?;
     {
         let mut upsert = tx.prepare(
             "INSERT INTO articles(article_key, title, authors, venue, year, url, first_seen, last_seen, cites_ids)
@@ -349,7 +375,230 @@ pub fn insert_snapshot(
         }
     }
     tx.commit()?;
-    Ok(sid)
+    Ok((sid, reached))
+}
+
+/// The waypoints of the Journey page, in citations. A total above the last one is shown as
+/// "10000+" at the last waypoint for now (the ladder is extended in a later version).
+pub const JOURNEY_WAYPOINTS: [i64; 22] = [
+    1, 5, 10, 25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 4000, 5000, 7500, 10000,
+];
+
+/// Records the waypoints `total` has reached. The first time a profile is seen, the waypoints it
+/// had already passed are stored silently (seen, dated by the snapshot that first showed them), so
+/// an existing database does not announce its past. Waypoints reached later are stored unseen, with
+/// the observation time, and each adds a "goal" event to the notification centre. A waypoint is
+/// recorded once: a correction that lowers the total and a later recrossing add nothing.
+/// Returns the waypoints reached by this snapshot.
+fn record_journey_unlocks(
+    tx: &rusqlite::Transaction<'_>,
+    profile_id: &str,
+    snapshot_id: i64,
+    total: i64,
+    fetched_at: DateTime<Utc>,
+) -> Result<Vec<i64>> {
+    let initialize = tx.execute(
+        "INSERT OR IGNORE INTO journey_profiles(profile_id) VALUES (?1)",
+        [profile_id],
+    )? != 0;
+    if initialize {
+        let historical: Option<i64> = tx.query_row(
+            "SELECT MAX(cit_all) FROM snapshots WHERE profile_id=?1 AND id<>?2",
+            params![profile_id, snapshot_id],
+            |r| r.get(0),
+        )?;
+        for threshold in JOURNEY_WAYPOINTS.into_iter().take_while(|&n| n <= historical.unwrap_or(total)) {
+            let first: Option<String> = tx.query_row(
+                "SELECT MIN(fetched_at) FROM snapshots WHERE profile_id=?1 AND cit_all>=?2 AND id<>?3",
+                params![profile_id, threshold, snapshot_id],
+                |r| r.get(0),
+            )?;
+            tx.execute(
+                "INSERT INTO journey_unlocks(profile_id, threshold, observed_at, seen) VALUES (?1,?2,?3,1)",
+                params![profile_id, threshold, first],
+            )?;
+        }
+    }
+    let when = ts(fetched_at);
+    let mut reached = Vec::new();
+    for threshold in JOURNEY_WAYPOINTS.into_iter().take_while(|&n| n <= total) {
+        let added = tx.execute(
+            "INSERT OR IGNORE INTO journey_unlocks(profile_id, threshold, observed_at) VALUES (?1,?2,?3)",
+            params![profile_id, threshold, when],
+        )?;
+        if added != 0 {
+            reached.push(threshold);
+            record_event(
+                tx,
+                fetched_at,
+                "goal",
+                &format!("{profile_id}:{threshold}"),
+                &serde_json::json!({ "threshold": threshold }),
+            )?;
+        }
+    }
+    Ok(reached)
+}
+
+#[derive(Debug, Serialize)]
+pub struct JourneyUnlock {
+    pub threshold: i64,
+    pub observed_at: Option<String>,
+    pub seen: bool,
+}
+
+/// What the Journey page draws.
+#[derive(Debug, Serialize)]
+pub struct JourneyState {
+    pub profile_id: String,
+    pub total: Option<i64>,
+    pub unlocks: Vec<JourneyUnlock>,
+    pub year: i32,
+    /// Total at the start of `year` (latest total minus this year's citations).
+    pub year_start: Option<i64>,
+    /// Citations gained so far this year.
+    pub year_gain: Option<i64>,
+    /// Citations gained between 1 January and the same day last year (from the snapshot taken then).
+    pub last_year_gain: Option<i64>,
+    /// The goal of the year (citations to gain), if one is set.
+    pub goal_target: Option<i64>,
+}
+
+fn yearly_count(yearly: &[(i32, i64)], year: i32) -> Option<i64> {
+    yearly.iter().find(|(y, _)| *y == year).map(|(_, c)| *c)
+}
+
+/// The same calendar day one year earlier (29 February becomes 28 February).
+fn same_day_last_year(day: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+    use chrono::Datelike;
+    chrono::NaiveDate::from_ymd_opt(day.year() - 1, day.month(), day.day())
+        .or_else(|| chrono::NaiveDate::from_ymd_opt(day.year() - 1, day.month(), 28))
+}
+
+/// A snapshot older than this before the compared day no longer says how last year stood then.
+const LAST_YEAR_MAX_GAP_DAYS: i64 = 14;
+
+/// Total at the start of `today`'s year and the citations gained since. The Scholar chart count of
+/// the current year is the source (total minus it); without it, the last snapshot taken before
+/// 1 January; without that, an up-to-date chart that has no column for this year means none yet.
+fn year_progress(conn: &Connection, latest: &Snapshot, today: chrono::NaiveDate) -> Result<Option<(i64, i64)>> {
+    use chrono::Datelike;
+    let year = today.year();
+    let yearly = yearly_for(conn, latest.id)?;
+    if let Some(count) = yearly_count(&yearly, year) {
+        if (0..=latest.cit_all).contains(&count) {
+            return Ok(Some((latest.cit_all - count, count)));
+        }
+    }
+    if let Some(jan1) = chrono::NaiveDate::from_ymd_opt(year, 1, 1) {
+        if let Some(before) = snapshot_at_or_before(conn, local_day_start_utc(jan1))? {
+            return Ok(Some((before.cit_all, (latest.cit_all - before.cit_all).max(0))));
+        }
+    }
+    if !yearly.is_empty() && yearly.iter().all(|(y, _)| *y < year) {
+        return Ok(Some((latest.cit_all, 0)));
+    }
+    Ok(None)
+}
+
+fn last_year_gain(conn: &Connection, today: chrono::NaiveDate) -> Result<Option<i64>> {
+    use chrono::Datelike;
+    let Some(day) = same_day_last_year(today) else { return Ok(None) };
+    let Some(next_day) = day.succ_opt() else { return Ok(None) };
+    let limit = local_day_start_utc(next_day);
+    let Some(snap) = snapshot_at_or_before(conn, limit)? else { return Ok(None) };
+    let Some(taken) = parse_ts(&snap.fetched_at) else { return Ok(None) };
+    if (limit - taken).num_days() > LAST_YEAR_MAX_GAP_DAYS {
+        return Ok(None);
+    }
+    Ok(yearly_count(&yearly_for(conn, snap.id)?, day.year()))
+}
+
+pub fn journey_state(conn: &Connection, profile_id: &str, today: chrono::NaiveDate) -> Result<JourneyState> {
+    use chrono::Datelike;
+    let tx = conn.unchecked_transaction()?;
+    let latest = tx
+        .query_row(
+            &format!("SELECT {SNAP_COLS} FROM snapshots WHERE profile_id=?1 ORDER BY fetched_at DESC, id DESC LIMIT 1"),
+            [profile_id],
+            snap_from_row,
+        )
+        .optional()?;
+    let total = latest.as_ref().map(|s| s.cit_all);
+    let mut query = tx.prepare(
+        "SELECT threshold, observed_at, seen FROM journey_unlocks WHERE profile_id=?1 ORDER BY threshold",
+    )?;
+    let mut unlocks = query
+        .query_map([profile_id], |r| {
+            Ok(JourneyUnlock { threshold: r.get(0)?, observed_at: r.get(1)?, seen: r.get(2)? })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(query);
+    if unlocks.is_empty() && total.is_some() {
+        // a database written before the table existed: what was passed counts as seen
+        let historical: Option<i64> = tx.query_row(
+            "SELECT MAX(cit_all) FROM snapshots WHERE profile_id=?1",
+            [profile_id],
+            |r| r.get(0),
+        )?;
+        unlocks.extend(
+            JOURNEY_WAYPOINTS
+                .into_iter()
+                .take_while(|&n| Some(n) <= historical)
+                .map(|threshold| JourneyUnlock { threshold, observed_at: None, seen: true }),
+        );
+    }
+    let (year_start, year_gain) = match &latest {
+        Some(latest) => year_progress(&tx, latest, today)?.map_or((None, None), |(s, g)| (Some(s), Some(g))),
+        None => (None, None),
+    };
+    let goal = year_goal(&tx, today.year())?;
+    Ok(JourneyState {
+        profile_id: profile_id.to_owned(),
+        total,
+        unlocks,
+        year: today.year(),
+        year_start,
+        year_gain,
+        last_year_gain: if latest.is_some() { last_year_gain(&tx, today)? } else { None },
+        goal_target: goal,
+    })
+}
+
+pub fn mark_journey_seen(conn: &Connection, profile_id: &str, thresholds: &[i64]) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare("UPDATE journey_unlocks SET seen=1 WHERE profile_id=?1 AND threshold=?2")?;
+        for threshold in thresholds {
+            stmt.execute(params![profile_id, threshold])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Largest goal the page accepts.
+pub const GOAL_MAX: i64 = 100_000;
+
+fn goal_key(year: i32) -> String {
+    format!("journey_goal:{year}")
+}
+
+/// The goal of the year in citations; 0 means "not set". Older versions stored "minimum,target":
+/// that is read as the target alone.
+pub fn year_goal(conn: &Connection, year: i32) -> Result<Option<i64>> {
+    let Some(raw) = get_state(conn, &goal_key(year))? else { return Ok(None) };
+    let last = raw.rsplit(',').next().unwrap_or("");
+    Ok(last.trim().parse::<i64>().ok().filter(|n| *n > 0))
+}
+
+/// Stores the goal of one year. 0 clears it.
+pub fn set_year_goal(conn: &Connection, year: i32, target: i64) -> Result<()> {
+    anyhow::ensure!((0..=GOAL_MAX).contains(&target), "goal out of range");
+    if target == 0 {
+        return delete_state(conn, &goal_key(year));
+    }
+    set_state(conn, &goal_key(year), &target.to_string())
 }
 
 pub fn latest_snapshot(conn: &Connection) -> Result<Option<Snapshot>> {
@@ -1237,7 +1486,7 @@ pub const EVENTS_KEEP: i64 = 200;
 pub struct EventRow {
     pub id: i64,
     pub at: String,
-    /// "scholar" | "citing" | "update" | "health" | "budget"
+    /// "scholar" | "citing" | "update" | "health" | "budget" | "country" | "goal"
     pub kind: String,
     pub data: serde_json::Value,
     pub read: bool,
@@ -2271,6 +2520,134 @@ mod tests {
 
     fn t(s: &str) -> DateTime<Utc> {
         parse_ts(s).expect("valid ts")
+    }
+
+    #[test]
+    fn journey_seeds_legacy_waypoints_and_keeps_new_unlocks_until_seen() {
+        let mut conn = mem();
+        let time = t("2026-11-29T08:00:00Z");
+        let snapshot = |conn: &mut Connection, profile_id, total, hour| {
+            insert_snapshot_tracked(conn, profile_id, time + Duration::hours(hour), &profile(vec![art("a", "A", total)], 1))
+                .expect("snapshot")
+                .1
+        };
+        assert!(snapshot(&mut conn, "P", 48, 0).is_empty(), "the first snapshot of a profile is the silent baseline");
+        conn.execute_batch("DELETE FROM journey_profiles; DELETE FROM journey_unlocks; DELETE FROM app_events;")
+            .expect("simulate existing database");
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let baseline = journey_state(&conn, "P", today).expect("legacy state");
+        assert_eq!(baseline.total, Some(48));
+        assert_eq!(baseline.unlocks.iter().map(|u| u.threshold).collect::<Vec<_>>(), [1, 5, 10, 25]);
+        assert!(baseline.unlocks.iter().all(|u| u.seen));
+
+        assert!(snapshot(&mut conn, "P", 49, 1).is_empty(), "no waypoint between 25 and 50");
+        // the existing database is seeded silently, dated by the snapshot that first showed them
+        let seeded = journey_state(&conn, "P", today).expect("seeded");
+        assert!(seeded.unlocks.iter().all(|u| u.seen && u.observed_at.as_deref() == Some("2026-11-29T08:00:00Z")));
+        assert_eq!(unread_events(&conn).expect("events"), 0, "the past is not announced");
+
+        assert_eq!(snapshot(&mut conn, "P", 201, 2), [50, 75, 100, 150, 200]);
+        assert_eq!(snapshot(&mut conn, "P", 45, 3), Vec::<i64>::new());
+        let pending = journey_state(&conn, "P", today).expect("state after correction");
+        assert_eq!(pending.total, Some(45));
+        assert_eq!(pending.unlocks.iter().filter(|u| !u.seen).map(|u| u.threshold).collect::<Vec<_>>(), [50, 75, 100, 150, 200]);
+        assert_eq!(pending.unlocks.last().unwrap().observed_at.as_deref(), Some("2026-11-29T10:00:00Z"));
+        let events = list_events(&conn).expect("events");
+        assert_eq!(events.len(), 5);
+        assert!(events.iter().all(|e| e.kind == "goal"));
+        assert!(events.iter().any(|e| e.data["threshold"] == 200));
+
+        mark_journey_seen(&conn, "P", &[50, 75, 100, 150, 200]).expect("mark seen");
+        assert!(snapshot(&mut conn, "P", 201, 4).is_empty(), "a recrossing is not a new waypoint");
+        let state = journey_state(&conn, "P", today).expect("state after recrossing");
+        assert!(state.unlocks.iter().all(|u| u.seen));
+        assert_eq!(list_events(&conn).expect("events").len(), 5);
+        assert!(journey_state(&conn, "other", today).expect("other profile").unlocks.is_empty());
+        clear_all(&mut conn).expect("clear on profile change");
+        assert_eq!(journey_state(&conn, "P", today).expect("cleared state").total, None);
+    }
+
+    #[test]
+    fn journey_tracks_first_attribution_after_an_observed_zero() {
+        let mut conn = mem();
+        let time = t("2026-11-29T08:00:00Z");
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        insert_snapshot(&mut conn, "P", time, &profile(vec![], 0)).expect("zero");
+        assert!(journey_state(&conn, "P", today).unwrap().unlocks.is_empty());
+        insert_snapshot(&mut conn, "P", time + Duration::hours(1), &profile(vec![art("a", "A", 1)], 1))
+            .expect("first citation");
+        let state = journey_state(&conn, "P", today).unwrap();
+        assert_eq!(state.unlocks.len(), 1);
+        assert_eq!(state.unlocks[0].threshold, 1);
+        assert!(!state.unlocks[0].seen);
+        assert_eq!(unread_events(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn journey_waypoint_ladder_is_sorted_and_unique() {
+        assert!(JOURNEY_WAYPOINTS.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(JOURNEY_WAYPOINTS.last(), Some(&10_000));
+    }
+
+    #[test]
+    fn year_goal_is_stored_per_year_and_validated() {
+        let conn = mem();
+        assert_eq!(year_goal(&conn, 2026).unwrap(), None);
+        set_year_goal(&conn, 2026, 60).unwrap();
+        set_year_goal(&conn, 2027, 30).unwrap();
+        assert_eq!(year_goal(&conn, 2026).unwrap(), Some(60));
+        assert_eq!(year_goal(&conn, 2027).unwrap(), Some(30));
+        assert!(set_year_goal(&conn, 2026, -1).is_err());
+        assert!(set_year_goal(&conn, 2026, GOAL_MAX + 1).is_err());
+        assert_eq!(year_goal(&conn, 2026).unwrap(), Some(60), "a refused goal changes nothing");
+        set_year_goal(&conn, 2026, 0).unwrap();
+        assert_eq!(year_goal(&conn, 2026).unwrap(), None, "0 clears");
+        assert_eq!(year_goal(&conn, 2027).unwrap(), Some(30));
+        // a value written by the version with a minimum and a target: only the target counts
+        set_state(&conn, &goal_key(2028), "40,60").unwrap();
+        assert_eq!(year_goal(&conn, 2028).unwrap(), Some(60));
+        set_state(&conn, &goal_key(2029), "40,0").unwrap();
+        assert_eq!(year_goal(&conn, 2029).unwrap(), None);
+        set_state(&conn, &goal_key(2030), "junk").unwrap();
+        assert_eq!(year_goal(&conn, 2030).unwrap(), None);
+    }
+
+    #[test]
+    fn journey_year_start_comes_from_the_chart_then_from_snapshots() {
+        let mut conn = mem();
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // 2025-11-29: 150 in total, 2025 so far 30; 2026-11-29: 214 in total, 2026 so far 42
+        let mut old = profile(vec![art("a", "A", 150)], 1);
+        old.yearly = vec![(2024, 40), (2025, 30)];
+        insert_snapshot(&mut conn, "P", t("2025-11-29T08:00:00Z"), &old).unwrap();
+        let mut new = profile(vec![art("a", "A", 214)], 1);
+        new.yearly = vec![(2025, 60), (2026, 42)];
+        insert_snapshot(&mut conn, "P", t("2026-11-29T08:00:00Z"), &new).unwrap();
+        let state = journey_state(&conn, "P", day(2026, 11, 29)).unwrap();
+        assert_eq!((state.year, state.year_start, state.year_gain), (2026, Some(172), Some(42)));
+        assert_eq!(state.last_year_gain, Some(30), "the snapshot of the same day last year");
+        // a day a year earlier without a snapshot near it says nothing
+        assert_eq!(journey_state(&conn, "P", day(2026, 4, 1)).unwrap().last_year_gain, None);
+
+        // no column for this year: the last snapshot before 1 January is the start
+        let mut conn = mem();
+        let mut dec = profile(vec![art("a", "A", 180)], 1);
+        dec.yearly = vec![(2025, 90)];
+        insert_snapshot(&mut conn, "P", t("2025-12-30T08:00:00Z"), &dec).unwrap();
+        let mut jan = profile(vec![art("a", "A", 185)], 1);
+        jan.yearly = vec![(2025, 90)];
+        insert_snapshot(&mut conn, "P", t("2026-01-10T08:00:00Z"), &jan).unwrap();
+        let state = journey_state(&conn, "P", day(2026, 1, 10)).unwrap();
+        assert_eq!((state.year_start, state.year_gain), (Some(180), Some(5)));
+
+        // neither: a chart that stops before this year means nothing was gained yet
+        let mut conn = mem();
+        insert_snapshot(&mut conn, "P", t("2026-01-10T08:00:00Z"), &jan).unwrap();
+        let state = journey_state(&conn, "P", day(2026, 1, 10)).unwrap();
+        assert_eq!((state.year_start, state.year_gain), (Some(185), Some(0)));
+        // no snapshot at all
+        let empty = journey_state(&mem(), "P", day(2026, 1, 10)).unwrap();
+        assert_eq!((empty.total, empty.year_start, empty.year_gain, empty.last_year_gain), (None, None, None, None));
     }
 
     #[test]

@@ -6,6 +6,7 @@
   <title>Scholar Citation Tracker</title>
   <script src="theme-init.js"></script>
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="journey.css">
 </head>
 <body>
   <div class="app">
@@ -15,6 +16,7 @@
         <button class="nav-item" data-page="articles" data-i18n-title="nav.articles" title=""><span class="nav-pill"></span><span class="icon">&#xE8A5;</span><span class="nav-label" data-i18n="nav.articles"></span></button>
         <button class="nav-item" data-page="citing" data-i18n-title="nav.citing" title=""><span class="nav-pill"></span><span class="icon">&#xE716;</span><span class="nav-label" data-i18n="nav.citing"></span></button>
         <button class="nav-item" data-page="analysis" data-i18n-title="nav.analysis" title=""><span class="nav-pill"></span><span class="icon">&#xE9D2;</span><span class="nav-label" data-i18n="nav.analysis"></span></button>
+        <button class="nav-item" data-page="journey" data-i18n-title="nav.journey" title=""><span class="nav-pill"></span><span class="icon" aria-hidden="true">&#xE7C1;</span><span class="nav-label" data-i18n="nav.journey"></span></button>
         <button class="nav-item" data-page="report" data-i18n-title="nav.report" title=""><span class="nav-pill"></span><span class="icon">&#xE9F9;</span><span class="nav-label" data-i18n="nav.report"></span></button>
       </div>
       <div class="nav-items nav-bottom">
@@ -455,6 +457,35 @@
             <div id="ciMsg" class="card empty ci-msg" hidden></div>
             <div id="ciSections" class="ci-sections"></div>
           </div>
+        </div>
+      </section>
+
+      <section id="page-journey" class="page journey" hidden>
+        <div class="journey-stage">
+          <div id="journeyScroll" class="journey-scroll" role="group" tabindex="0" data-i18n-aria="jr.map_label" data-i18n-title="jr.map_hint">
+            <div id="journeyCanvas" class="journey-canvas"></div>
+          </div>
+          <div id="jrWpCard" class="wp-card" role="tooltip" hidden></div>
+        </div>
+        <div class="journey-strip">
+          <div id="journeyGoals" class="helm-group" role="group" aria-labelledby="jrGoalsTitle" hidden>
+            <span id="jrGoalsTitle" class="helm-title"></span>
+            <div class="helm-slot-wrap"><div id="helmTarget" class="helm-slot"></div><div id="helmTip" class="helm-tip" role="tooltip" data-i18n="jr.helm_hint"></div></div>
+            <span id="jrGoalMsg" class="helm-msg" role="status"></span>
+          </div>
+          <div class="journey-logwrap">
+            <button id="jrLogBtn" type="button" class="ink-knob log-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="jrLog" data-i18n-aria="jr.log_title" data-i18n-title="jr.log_title"><svg viewBox="-16 -16 32 32" width="34" height="34" aria-hidden="true" focusable="false"><path d="M-8 -12 H10 a2 2 0 0 1 2 2 V11 a2 2 0 0 1 -2 2 H-8 Z" class="k-r1"/><path d="M-3 -5 H8 M-3 0 H8 M-3 5 H5" class="k-r2 solid"/><circle cx="-8" cy="-7" r="1.8" class="k-sym"/><circle cx="-8" cy="-1" r="1.8" class="k-sym"/><circle cx="-8" cy="5" r="1.8" class="k-sym"/><circle cx="-8" cy="11" r="1.8" class="k-sym"/></svg></button>
+            <div id="jrLog" class="log-pop" role="dialog" aria-labelledby="jrLogTitle" tabindex="-1" hidden>
+              <div id="jrLogTitle" class="log-cap" data-i18n="jr.log_title"></div>
+              <div id="journeyLine" class="journey-line" role="status"></div>
+            </div>
+          </div>
+          <div class="journey-zoom" role="group" data-i18n-aria="jr.zoom_label">
+            <button id="jrZoomOut" type="button" class="ink-knob" data-i18n-title="jr.zoom_out" data-i18n-aria="jr.zoom_out"><svg viewBox="-16 -16 32 32" width="30" height="30" aria-hidden="true" focusable="false"><circle r="14" class="k-r1"/><circle r="10.5" class="k-r2"/><path d="M-5 0 H5" class="k-sym"/></svg></button>
+            <button id="jrZoomIn" type="button" class="ink-knob" data-i18n-title="jr.zoom_in" data-i18n-aria="jr.zoom_in"><svg viewBox="-16 -16 32 32" width="30" height="30" aria-hidden="true" focusable="false"><circle r="14" class="k-r1"/><circle r="10.5" class="k-r2"/><path d="M-5 0 H5 M0 -5 V5" class="k-sym"/></svg></button>
+            <button id="jrZoomMode" type="button" class="ink-tab"><svg viewBox="-12 -12 24 24" width="20" height="20" aria-hidden="true" focusable="false"><circle cx="-2" cy="-2" r="6.5" class="k-r1"/><path d="M3 3 L10 10" class="k-sym thick"/></svg><span id="jrZoomModeText"></span></button>
+          </div>
+          <div class="journey-title" data-i18n="jr.l_title"></div>
         </div>
       </section>
 
@@ -927,6 +958,7 @@
   <script src="yearheat.js"></script>
   <script src="citers.js"></script>
   <script src="country-unlock.js"></script>
+  <script src="journey.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

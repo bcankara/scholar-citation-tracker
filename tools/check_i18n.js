@@ -15,7 +15,7 @@ for (const k of Object.keys(dict.tr)) if (!(k in dict.en)) fail(`key only in tr:
 for (const k of Object.keys(dict.en)) if (!(k in dict.tr)) fail(`key only in en: ${k}`);
 
 const used = new Set();
-for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "country-unlock.js", "index.html"]) {
+for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "country-unlock.js", "journey.js", "index.html"]) {
   const text = fs.readFileSync(path.join(ui, f), "utf8");
   for (const m of text.matchAll(/\bt\(\s*["'`]([a-z0-9_.]+)["'`]/g)) used.add(m[1]);
   for (const m of text.matchAll(/data-(?:i18n(?:-[a-z]+)?|hk)="([a-z0-9_.]+)"/g)) used.add(m[1]);
@@ -26,6 +26,15 @@ for (const k of used) {
 }
 for (const id of ["trend", "period", "article", "index", "calendar", "dist", "citgeo", "citojp", "citfields", "citself"]) for (const l of ["tr", "en"]) if (!dict[l]["rep.c_" + id]) fail(`missing ${l} rep.c_${id}`);
 for (const g of ["day", "month", "year"]) for (const l of ["tr", "en"]) if (!dict[l]["main.g_" + g]) fail(`missing ${l} main.g_${g}`);
+
+// every place name drawn on the Journey map (data-jl in ui/journey/map.svg) needs a text in both languages
+const mapSvg = fs.readFileSync(path.join(ui, "journey", "map.svg"), "utf8");
+const mapKeys = new Set([...mapSvg.matchAll(/data-jl="([a-z0-9_]+)"/g)].map((m) => m[1]));
+if (!mapKeys.size) fail("no data-jl labels found in ui/journey/map.svg");
+for (const k of mapKeys) for (const l of ["tr", "en"]) if (!dict[l]["jr.l_" + k]) fail(`missing ${l} jr.l_${k}`);
+
+// every waypoint of the Journey has its note in both languages
+for (const n of [1, 5, 10, 25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 4000, 5000, 7500, 10000]) for (const l of ["tr", "en"]) if (!dict[l]["jr.wp_note_" + n]) fail(`missing ${l} jr.wp_note_${n}`);
 
 const abbr = /^\s*\d+\s?[A-Za-zÇĞİÖŞÜçğıöşü]\s*$/; // 30G, 12A, 3Y, 12M
 for (const l of ["tr", "en"]) {

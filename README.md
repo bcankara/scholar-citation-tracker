@@ -16,6 +16,7 @@ The interface is available in **English** and **Turkish**. On first launch the l
 - A continuous trend line with a year-end forecast range and a goal, the fastest-rising articles, and h / i10 over time.
 - A "Citing works" analysis by country (world map), institution, venue and publisher, field, publication type, open access and language, who cites you (self, co-author, external) and influential citations.
 - A 0-100 **OJP** journal score next to every citing work whose journal is known (sortable, in the Analysis and in the exports), a Help page that explains it, and a Licences and credits page.
+- A **Journey** page: a hand-drawn archipelago from 1 to 10,000 citations, your route in blue ink, a note card at every waypoint and a yearly goal set with the helm.
 - A filterable list of the citing works (title linked to DOI/OpenAlex); each article and each Scholar change links to that article's cited-by list on Scholar.
 - A PDF report with selectable charts, an Excel export and a weekly summary notification.
 - English and Turkish interface, light and dark theme, in-app signed updates.
@@ -127,6 +128,14 @@ Each article opens to its history chart and every change in its count, the match
 
 <img src="docs/images/en-articles.png" alt="Articles page with the first article expanded: history chart, change history, OpenAlex match and citing works" width="100%">
 
+### Journey
+
+An ink-drawn map of four islands that runs from your first citation to 10,000. Your route is drawn in blue ink up to your current total; each waypoint (1, 5, 10, 25 ... 10,000) is a small mark. Hover, focus or click a reached waypoint to see its note card: the date you got there, how many days it took since the previous waypoint and a short line on the theme of that place. This year's goal is set with the helm at the bottom left and appears on the map as a blue pennant. The wheel or the +/- buttons zoom, dragging pans, and **Whole map** shows all four islands at once.
+
+<img src="docs/images/en-journey.png" alt="Journey page: the island view with the route in blue ink and the note card of the 150-citation waypoint" width="100%">
+
+<img src="docs/images/en-journey-overview.png" alt="Journey page, whole map: four islands, the travelled route in blue and the next waypoint ahead" width="100%">
+
 ### Report (PDF) and Excel
 
 Choose the range, the language and the charts for a PDF; a live preview shows them. The Citing-works sections (countries and institutions, fields, self-citation) are optional. The Excel export is in Settings.
@@ -163,6 +172,7 @@ The window has a translucent background (Mica on Windows 11, system vibrancy on 
 - The header button **Check now** reads your Scholar profile immediately (it checks the profile; it does not update the app). The tray / menu-bar item has the same name.
 - Shows a system notification when a citation count changes or a new article appears (the very first fetch is silent). Scholar sometimes removes citations (and may add them back later): decreases are shown in red in the tables and the change history, and a check that only lowered counts notifies as well ("Citation change: −1 (total 137)", one line per article: "Title −1"). If one check has both, the notification shows the net change, the articles that rose and then the ones that fell (three lines at most).
 - **Notification centre.** The bell next to the status pill in the header opens a list of what happened, newest first and grouped by day: Scholar changes per article (rises and falls, new articles, the new total), new citing works found by the OpenAlex refresh, an available app update, the health warning and a spent OpenAlex budget. A badge counts what you have not seen; opening the list marks it read, **Clear all** empties it, **Esc** closes it, and an item takes you to the article row, the Citing works list or Settings > About. The last 200 entries are kept in the local database. The list always records, whatever the "Notifications" setting says; that setting only controls the system notification.
+- **Journey.** The **Journey** page draws your total on a hand-drawn archipelago map, 1 to 10,000 citations over four islands. The route you have travelled is inked in blue; every waypoint has a note card with the date it was reached, the days since the previous one and a themed line. A yearly goal is set with the helm (turn the wheel, scroll, use the arrow keys, or double-click to type) and is shown on the map as a blue pennant. The mouse wheel zooms, dragging pans, **Whole map** shows everything, and the Ship's log shows your total, the next stop and this year's gain. Reaching a new waypoint adds an entry to the notification centre. The older notifications and goal estimates stay as they were.
 - **Back button.** A link that leads to another page ("view in list" on the Analysis cards, the Dashboard links to the Calendar and the Articles, chips and notification items that open the Citing works list) shows **← Back: <previous page>** at the top of the target. It restores the page, the Analysis tab, the period and filters and the scroll position. The mouse back button and Alt+Left do the same; a click in the sidebar starts afresh.
 - Failed attempts are retried every 5 minutes, up to 3 more times; every attempt is listed in the Fetch log tab. If Google blocks the request (HTTP 429 / 403, CAPTCHA page), the attempt is recorded as "Blocked" and the app waits for the next cycle.
 - Closing the window hides the app in the notification area on Windows, in the menu bar on macOS. That menu has "Open dashboard", "Check now", "Open data folder" and "Quit". On Windows a left click on the icon opens the dashboard and the menu belongs to the right button; on macOS a left click opens the menu, as it does for every other menu-bar item.
@@ -395,6 +405,8 @@ cargo tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json
 `node tools/gen_licenses.js` regenerates `ui/licenses/` (the Rust crates compiled into the app with their licences, for the Credits page) from `src-tauri/Cargo.lock`; run it after every dependency change. `node tools/gen_licenses.js --check` fails when the files are out of date (the release workflow runs it).
 
 `node tools/check_i18n.js` checks that the Turkish and English strings match, that every string the UI uses exists, and that no abbreviated period labels (30G, 12A, 3Y) are left.
+
+`python tools/gen_journey_map.py` redraws the terrain of the Journey page (`ui/journey/map.svg`) deterministically; the route, waypoint marks and pennants are added at run time by `ui/journey.js`, so the script is only needed when the map itself changes.
 
 `node tools/check_ojp_contrast.js` recomputes the contrast of the OJP badge (number against fill, 10 steps, light and dark theme, report) from the CSS and fails below 4.5:1.
 

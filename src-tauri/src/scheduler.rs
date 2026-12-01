@@ -267,16 +267,19 @@ async fn log_attempt(path: PathBuf, cycle: String, attempt: u32, status: &'stati
 
 struct Stored {
     change: Option<db::Change>,
+    /// Journey waypoints this snapshot reached (their "goal" events are already stored).
+    waypoints: usize,
     total: i64,
     articles: usize,
 }
 
 fn store_snapshot(path: &std::path::Path, profile_id: &str, data: &scholar::ProfileData) -> anyhow::Result<Stored> {
     let mut conn = db::open(path)?;
-    let id = db::insert_snapshot(&mut conn, profile_id, Utc::now(), data)?;
+    let (id, reached) = db::insert_snapshot_tracked(&mut conn, profile_id, Utc::now(), data)?;
     let change = db::change_since_previous(&conn, id)?;
     Ok(Stored {
         change,
+        waypoints: reached.len(),
         total: data.stats.cit_all,
         articles: data.articles.len(),
     })
@@ -332,6 +335,9 @@ async fn attempt(app: &AppHandle, sh: &Shared) -> Result<String, (&'static str, 
         .map_err(|e| ("parse", i18n::trf(&lang, "log.store_failed", &[&format!("{e:#}")])))?;
 
     set_tray_tooltip(app, &lang, Some(stored.total));
+    if stored.waypoints > 0 {
+        crate::events::announce(app);
+    }
     if let Some(data) = stored.change.as_ref().and_then(db::scholar_event_data) {
         // the notification centre records every change, whatever the "notify" setting says
         let (app_ev, ev_path) = (app.clone(), path.clone());

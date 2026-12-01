@@ -874,6 +874,27 @@ async fn mark_countries_seen(state: State<'_, AppState>, codes: Vec<String>) -> 
     with_db(&state, move |conn| db::mark_countries_seen(conn, &codes)).await
 }
 
+#[tauri::command]
+async fn get_journey(state: State<'_, AppState>) -> CmdResult<db::JourneyState> {
+    let profile_id = lock(&state.settings).profile_id.clone();
+    let today = chrono::Local::now().date_naive();
+    with_db(&state, move |conn| db::journey_state(conn, &profile_id, today)).await
+}
+
+#[tauri::command]
+async fn mark_journey_seen(state: State<'_, AppState>, profile_id: String, thresholds: Vec<i64>) -> CmdResult<()> {
+    if lock(&state.settings).profile_id != profile_id {
+        return Ok(());
+    }
+    with_db(&state, move |conn| db::mark_journey_seen(conn, &profile_id, &thresholds)).await
+}
+
+/// Stores the goal of one year (0 clears it).
+#[tauri::command]
+async fn set_year_goal(state: State<'_, AppState>, year: i32, target: i64) -> CmdResult<()> {
+    with_db(&state, move |conn| db::set_year_goal(conn, year, target)).await
+}
+
 /// The period / article filter of the "Citing works" tab of the Analysis page: `from` / `to` are
 /// local days (`YYYY-MM-DD`, inclusive, empty = open), `article` an article key or empty.
 fn citers_filter(from: String, to: String, article: String, exclude_self: bool) -> Result<citers::Filter, String> {
@@ -1484,6 +1505,9 @@ pub fn run() {
             get_health,
             get_citing_works,
             get_panel_countries,
+            get_journey,
+            mark_journey_seen,
+            set_year_goal,
             mark_countries_seen,
             get_citers_meta,
             get_citers_countries,

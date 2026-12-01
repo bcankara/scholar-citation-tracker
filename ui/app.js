@@ -152,7 +152,7 @@
     state.changes.clear();
     const jobs = [
       loadOverview(), loadSeries(), loadArticles(), loadLog(), loadBfInfo(), loadHealth(),
-      loadNext(), loadCiting(), loadDist(), loadRecent(), loadTrend(), loadVisit(), loadBudget(), loadPanelCountries(),
+      loadNext(), loadCiting(), loadDist(), loadRecent(), loadTrend(), loadVisit(), loadBudget(), loadPanelCountries(), journey.load(),
     ];
     if (state.page === "analysis" || state.page === "report" || state.analysis) jobs.push(loadAnalysis());
     if (state.page === "analysis") jobs.push(loadRisers());
@@ -186,6 +186,7 @@
     renderReportPage();
     renderReportPreview();
     renderNc();
+    journey.render();
     renderBack();
     state.open.forEach(drawDetail);
   }
@@ -439,6 +440,15 @@
   }
 
   const COUNTRIES_COLLAPSE = 24;
+  const journey = window.Journey.create({
+    invoke, t,
+    number: (n) => nf.format(n),
+    formatDate: (iso) => new Date(iso).toLocaleDateString(loc(), { day: "numeric", month: "short", year: "numeric" }),
+    lang: () => window.I18N.lang,
+    scope: () => JSON.stringify([state.settings?.profile_id, state.settings?.data_dir]),
+    isOpen: () => state.page === "journey",
+    onError: (error) => { console.error(error); toast(t("jr.save_error"), true); },
+  });
   const countryRunner = window.CountryUnlock.createRunner({
     getCountryName: (code) => window.COUNTRIES.name(code, window.I18N.lang),
     formatNumber: (n) => nf.format(n),
@@ -2603,6 +2613,7 @@
     if (prev !== name) {
       Charts.disposeIn($("#page-" + prev));
       if (prev === "panel") countryRunner.cancel();
+      if (prev === "journey") journey.leave();
     }
     if (name === "settings") loadBfInfo();
     if (name === "credits" && prev !== "credits") state.credFrom = prev === "help" ? "help" : "settings";
@@ -2617,6 +2628,7 @@
     if (name === "log") loadLog();
     if (name === "citing") { loadCiting(); loadDist(); }
     if (name === "analysis") { renderAnalysis(); loadAnalysis(); loadRisers(); }
+    if (name === "journey") journey.open();
     if (name === "report") { renderReportPage(); renderReportPreview(); }
     if (name === "settings") { $("#infoBar").hidden = true; fillSettings(); loadKeyStatus(); }
     if (name === "help") renderHelp();
@@ -2626,7 +2638,7 @@
 
   // ------------------------------------------------------------ back navigation
   const NAV_MAX = 20;
-  const NAV_KEYS = { panel: "nav.panel", articles: "nav.articles", citing: "nav.citing", log: "nav.log", report: "nav.report", settings: "nav.settings", help: "nav.help", analysis: "nav.analysis" };
+  const NAV_KEYS = { panel: "nav.panel", articles: "nav.articles", citing: "nav.citing", log: "nav.log", report: "nav.report", settings: "nav.settings", help: "nav.help", analysis: "nav.analysis", journey: "nav.journey" };
   const navSig = () => state.page + (state.page === "analysis" ? ":" + state.an.tab : "");
   function navName(e) {
     const base = NAV_KEYS[e.page] ? t(NAV_KEYS[e.page]) : e.page;
@@ -2690,7 +2702,7 @@
   }
 
   // ------------------------------------------------------------ notification centre
-  const NC_ICON = { scholar: "\uE77B", citing: "\uE716", country: "\uE774", update: "\uE895", health: "\uE7BA", budget: "\uE916" };
+  const NC_ICON = { scholar: "\uE77B", citing: "\uE716", country: "\uE774", goal: "\uE7C1", update: "\uE895", health: "\uE7BA", budget: "\uE916" };
 
   async function loadEvents() {
     const r = await safe(() => invoke("get_events"), null);
@@ -2755,6 +2767,10 @@
         const sub = [d.institution, d.title].filter(Boolean).join(" · ");
         return { icon: NC_ICON.country, flagCode: code, title: t("nc.country", { name }), sub, nav: "country", key: code, lines: [] };
       }
+      case "goal": {
+        const n = Number(d.threshold) || 0;
+        return { icon: NC_ICON.goal, title: t(n === 1 ? "nc.goal_one" : "nc.goal", { n: nf.format(n) }), sub: ((line) => (line.startsWith("jr.wp_note_") ? t("nc.goal_sub") : line))(t("jr.wp_note_" + n)), nav: "journey", lines: [] };
+      }
       case "update": return { icon: NC_ICON.update, title: t("nc.update", { version: d.version || "" }), sub: t("nc.update_sub"), nav: "update", lines: [] };
       case "health": return { icon: NC_ICON.health, warn: true, title: t("nc.health"), sub: t("nc.health_sub"), nav: "health", lines: [] };
       case "budget": return { icon: NC_ICON.budget, warn: true, title: t("nc.budget"), sub: t("nc.budget_sub"), nav: "budget", lines: [] };
@@ -2810,6 +2826,7 @@
       else if (what === "articles") showPage("articles");
       else if (what === "citing") showCitingFor(key || "");
       else if (what === "country") showCitingForCountry(key || "");
+      else if (what === "journey") showPage("journey");
       else if (what === "update") {
         showPage("settings");
         setTimeout(() => { const el = $("#aboutTitle"); if (el) el.scrollIntoView({ block: "center" }); }, 150);
@@ -3083,7 +3100,7 @@
     });
     $("#cdViewCiting").addEventListener("click", () => { if (state.countrySelected) showCitingForCountry(state.countrySelected); });
     $("#cdClose").addEventListener("click", () => { state.countrySelected = null; renderPanelCountries(); });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) maybePlayCountryUnlocks(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { maybePlayCountryUnlocks(); journey.play(); } });
     window.addEventListener("focus", () => maybePlayCountryUnlocks());
     $("#visitSummary").addEventListener("click", (e) => {
       const b = e.target.closest("[data-go]");
@@ -3357,7 +3374,7 @@
     });
     await listen("update-available", (e) => { state.update = e.payload; renderUpdate(); });
     await listen("events-changed", loadEvents);
-    await listen("window-shown", () => maybePlayCountryUnlocks());
+    await listen("window-shown", () => { maybePlayCountryUnlocks(); journey.play(); });
     await listen("update-progress", (e) => {
       const p = e.payload;
       if (p.done) { updateProgressUi(t("update.installing"), 100); return; }
