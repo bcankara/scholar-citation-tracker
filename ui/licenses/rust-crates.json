@@ -1,5 +1,5 @@
 {
- "cargo_lock_sha256": "b64902a65518ae946f2ac3fc133d8552dd1dfd58b66192ed12c887060d128bef",
+ "cargo_lock_sha256": "fd2785eff6911bef5d12e16d352e766cae00c527228e9df60881b1eec476a6fd",
  "targets": [
   "x86_64-pc-windows-msvc",
   "aarch64-apple-darwin",

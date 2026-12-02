@@ -444,6 +444,7 @@ Aynı liste uygulamanın içinde de vardır (Ayarlar > Hakkında > Lisanslar ve 
 - **OpenAlex** (https://openalex.org): atıf yapan yayınların künye bilgileri (dergi, yazar, kurum, ülke, alan). OpenAlex verisi CC0 ile kamuya açıktır.
 - **Opindx** (OJP puanları), aşağıya bakın.
 - **Natural Earth** (dünya haritası), aşağıya bakın.
+- **Yolculuk ses efektleri** (CC0, OpenGameArt üzerinden): Kenney "RPG Audio" ayak sesleri ([sayfa](https://opengameart.org/content/50-rpg-sound-effects)), qubodup / transitking "water waves" ([sayfa](https://opengameart.org/content/water-waves)) ve Spring Spring "pleasing bell sound effect" ([sayfa](https://opengameart.org/content/pleasing-bell-sound-effect)); `ui/journey/sounds/` içinde döngü yapılıp kırpıldı.
 
 ### Kitaplıklar, simge ve yazı tipleri
 

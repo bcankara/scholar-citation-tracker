@@ -444,6 +444,7 @@ The same list is in the app (Settings > About > Licences and credits), where eve
 - **OpenAlex** (https://openalex.org): metadata of the citing works (journal, authors, institutions, countries, fields). OpenAlex data is released under CC0.
 - **Opindx** (OJP scores), see below.
 - **Natural Earth** (world map), see below.
+- **Journey sound effects** (CC0, via OpenGameArt): Kenney "RPG Audio" footsteps ([page](https://opengameart.org/content/50-rpg-sound-effects)), qubodup / transitking "water waves" ([page](https://opengameart.org/content/water-waves)) and Spring Spring "pleasing bell sound effect" ([page](https://opengameart.org/content/pleasing-bell-sound-effect)), made into loops and trimmed in `ui/journey/sounds/`.
 
 ### Libraries, icons and fonts
 

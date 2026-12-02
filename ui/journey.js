@@ -12,6 +12,17 @@
   const SVGNS = "http://www.w3.org/2000/svg";
   const Z_MAX = 1.6;
   const Z_STEP = 1.3;
+  // Timings of the opening animation, all in one place (milliseconds; speeds in route units per millisecond)
+  const TIMING = {
+    A_TOTAL: 3000,    // phase A, a quick silent swoosh: the whole route draws itself, eased in and out
+    TRANSITION: 1200, // the camera returns to the start
+    B_LEG: 1650,      // phase B, an average leg between two waypoints
+    B_DWELL: 500,     // pause at each reached waypoint
+    B_MIN: 4500,      // shortest phase B (a leg to a new waypoint only)
+    B_MAX: 26000,     // longest phase B (very long journeys are sped up evenly, never beyond this)
+    MAX_SPEED: 0.32,  // fastest a leg may be travelled while the total stays under B_MAX
+    MIN_LEG: 700,     // shortest leg
+  };
   const FAR_BELOW = 0.3; // at least this zoom: below it (or near the whole-map zoom) the small labels are hidden
   // the sea crossings: between the last waypoint of one island and the first of the next (indexes in WAYPOINTS):
   // 100 -> 150, 1000 -> 1500 and 5000 -> 7500. The ship sails there.
@@ -832,89 +843,91 @@
     const soundOn = () => { try { return localStorage.getItem(SOUND_KEY) !== "0"; } catch (error) { return true; } };
     const audioStats = { created: 0, closed: 0 };
     window.Journey.audioStats = audioStats;
+    // Sound clips played with Web Audio: a walking loop on land, a sea loop, a chime at each waypoint
+    // (ui/journey/sounds/land|sea|chime.<ext>; the first extension found is used, a missing file is simply silent).
+    // Decoded once per context, the loops are crossfaded. The clips are CC0 (credited on the Licences page).
+    const SOUND_BASE = "journey/sounds/";
+    const SOUND_NAMES = ["land", "sea", "chime"];
+    const SOUND_EXTS = ["ogg", "mp3", "m4a", "wav"];
+    // Gains and fade times (seconds). The clips peak at -6 dBFS: the footsteps are sharp transients, so that loop is the
+    // quietest; the chime is soft but clearly audible. Roughly: land -20, sea -15, chime -16 dBFS at the peak.
+    const SOUND = { master: 0.45, land: 0.5, sea: 0.85, chime: 0.7, fade: 0.35, cross: 0.8 };
+    const rawClips = {}; // the files, fetched once
     const sfx = (() => {
-      let ctx = null, master = null, noise = null, seaNodes = null, creakTimer = 0;
+      let ctx = null, master = null, buffers = null, loading = null, voice = null;
       const ok = () => !!ctx && ctx.state === "running" && !document.hidden && soundOn();
+      /** The bytes of a clip, or null when there is none (every extension is tried once per session). */
+      function loadRaw(name) {
+        if (!rawClips[name]) {
+          rawClips[name] = (async () => {
+            for (const ext of SOUND_EXTS) {
+              try {
+                const r = await fetch(SOUND_BASE + name + "." + ext);
+                // (the app answers an unknown path with its start page, so the content type is checked too)
+                if (r.ok && !/html/i.test(r.headers.get("content-type") || "")) return await r.arrayBuffer();
+              } catch (error) { /* try the next one */ }
+            }
+            return null;
+          })();
+        }
+        return rawClips[name];
+      }
       function prime() {
         if (ctx || !soundOn() || reduced.matches || document.hidden) return;
         try {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return;
-          ctx = new AC();
+          const mine = ctx = new AC();
           audioStats.created++;
           master = ctx.createGain();
           master.gain.value = 0;
           master.connect(ctx.destination);
-          noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-          const data = noise.getChannelData(0);
-          for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
           const resume = ctx.resume();
           if (resume && resume.catch) resume.catch(() => {});
-          master.gain.setTargetAtTime(0.06, ctx.currentTime, 0.2); // about -24 dBFS at the peak
+          master.gain.setTargetAtTime(SOUND.master, ctx.currentTime, 0.2);
+          loading = Promise.all(SOUND_NAMES.map((name) => loadRaw(name).then((raw) => (raw ? mine.decodeAudioData(raw.slice(0)).catch(() => null) : null))))
+            .then(([land, sea, chime]) => { if (ctx === mine) buffers = { land, sea, chime }; })
+            .catch(() => { /* no sound if the clips cannot be read */ });
         } catch (error) { ctx = null; master = null; }
       }
-      function burst(type, freq, q, peak, dur, offset = 0) {
-        if (!ok()) return;
-        const t = ctx.currentTime + offset;
-        const src = ctx.createBufferSource(); src.buffer = noise;
-        const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.004); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-        src.connect(f); f.connect(g); g.connect(master);
-        src.start(t, Math.random() * 1.5, dur + 0.05);
-      }
-      const step = () => burst("lowpass", 420 + Math.random() * 160, 0.8, 0.9, 0.075);
-      const tick = () => burst("highpass", 3200 + Math.random() * 1200, 1, 0.35, 0.03);
-      const flap = () => { for (let i = 0; i < 3; i++) burst("bandpass", 1100, 1.4, 0.6, 0.06, i * 0.09); };
-      function chime(k) {
-        if (!ok()) return;
-        const t = ctx.currentTime, base = [523.25, 587.33, 659.25, 783.99, 880][k % 5];
-        for (const [mult, peak] of [[1, 0.5], [1.5, 0.22]]) {
-          const o = ctx.createOscillator(); o.type = "sine"; o.frequency.value = base * mult;
-          const g = ctx.createGain();
-          g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
-          o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.95);
+      /** The sound of the surface under the marker ("land", "sea" or null for none); a change crossfades. */
+      function surface(kind) {
+        if (!ok() || !buffers) return;
+        if (kind && !buffers[kind]) kind = null; // no clip: silence
+        if ((voice && voice.kind === kind) || (!voice && !kind)) return;
+        const t = ctx.currentTime;
+        const old = voice;
+        voice = null;
+        if (old) {
+          const fade = kind ? SOUND.cross : SOUND.fade;
+          old.g.gain.cancelScheduledValues(t); old.g.gain.setValueAtTime(old.g.gain.value, t); old.g.gain.linearRampToValueAtTime(0, t + fade);
+          setTimeout(() => { try { old.src.stop(); } catch (error) { /* already stopped */ } }, fade * 1000 + 80);
         }
+        if (!kind) return;
+        const src = ctx.createBufferSource(); src.buffer = buffers[kind]; src.loop = true;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(SOUND[kind], t + (old ? SOUND.cross : SOUND.fade));
+        src.connect(g); g.connect(master);
+        src.start(t, Math.random() * Math.max(0.1, buffers[kind].duration - 0.1));
+        voice = { kind, src, g };
       }
-      function creak() {
-        if (!ok()) return;
+      const rates = [1, 1.122, 1.26, 1.335, 1.498];
+      function chime(k) {
+        if (!ok() || !buffers || !buffers.chime) return;
         const t = ctx.currentTime;
-        const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(105, t + 0.24);
-        const lfo = ctx.createOscillator(); lfo.frequency.value = 38; const lg = ctx.createGain(); lg.gain.value = 14; lfo.connect(lg); lg.connect(o.frequency);
-        const f = ctx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 420; f.Q.value = 5;
-        const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.25, t + 0.04); g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
-        o.connect(f); f.connect(g); g.connect(master);
-        o.start(t); lfo.start(t); o.stop(t + 0.3); lfo.stop(t + 0.3);
-      }
-      function startSea() {
-        if (!ok() || seaNodes) return;
-        const t = ctx.currentTime;
-        const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true;
-        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 520;
-        const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.45, t + 0.7);
-        const lfo = ctx.createOscillator(); lfo.frequency.value = 0.13; const lg = ctx.createGain(); lg.gain.value = 0.3; lfo.connect(lg); lg.connect(g.gain);
-        src.connect(lp); lp.connect(g); g.connect(master);
-        src.start(t); lfo.start(t);
-        seaNodes = { src, lfo, g };
-        const schedule = () => { creakTimer = setTimeout(() => { creak(); schedule(); }, 1600 + Math.random() * 1800); };
-        schedule();
-      }
-      function stopSea() {
-        clearTimeout(creakTimer);
-        if (!seaNodes || !ctx) { seaNodes = null; return; }
-        const n = seaNodes; seaNodes = null;
-        try { n.g.gain.cancelScheduledValues(ctx.currentTime); n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.12); } catch (error) { /* closing */ }
-        setTimeout(() => { try { n.src.stop(); n.lfo.stop(); } catch (error) { /* already stopped */ } }, 600);
+        const src = ctx.createBufferSource(); src.buffer = buffers.chime; src.playbackRate.value = rates[k % 5];
+        const g = ctx.createGain(); g.gain.value = SOUND.chime;
+        src.connect(g); g.connect(master);
+        src.start(t);
       }
       function release() {
         if (!ctx) return;
-        const c = ctx, m = master;
-        stopSea();
-        ctx = null; master = null; noise = null;
-        try { m.gain.setTargetAtTime(0, c.currentTime, 0.08); } catch (error) { /* closing */ }
-        setTimeout(() => { c.close().then(() => { audioStats.closed++; }, () => { audioStats.closed++; }); }, 700);
+        const c = ctx, m = master, v = voice;
+        ctx = null; master = null; buffers = null; voice = null; loading = null;
+        try { m.gain.cancelScheduledValues(c.currentTime); m.gain.setTargetAtTime(0, c.currentTime, 0.08); } catch (error) { /* closing */ }
+        setTimeout(() => { try { if (v) v.src.stop(); } catch (error) { /* stopped */ } c.close().then(() => { audioStats.closed++; }, () => { audioStats.closed++; }); }, 700);
       }
-      return { prime, step, tick, flap, chime, startSea, stopSea, release, ok };
+      return { prime, surface, chime, release, ok, ready: () => loading };
     })();
     const soundBtn = $("#jrSound");
     function paintSound() {
@@ -957,15 +970,50 @@
         const stops = [fFrom];
         fractions.forEach((fr) => { if (fr > fFrom + 1e-4 && fr < fTo - 1e-4) stops.push(fr); });
         stops.push(fTo);
-        const weights = [];
-        for (let i = 0; i + 1 < stops.length; i++) weights.push(0.8 + 0.2 * clamp((stops[i + 1] - stops[i]) * routeLength / 500, 0, 2));
-        const sum = weights.reduce((a, b) => a + b, 0);
-        const durA = overview ? 6200 : 0, durT = overview ? 1000 : 0;
-        const durB = clamp(5200 + 300 * (stops.length - 1), 6500, 9500);
+        // timelines: legs (eased) and pauses at the waypoints
+        const waypointAt = (f) => fractions.findIndex((fr) => Math.abs(fr - f) < 1e-4);
+        const easeSine = (u) => 0.5 - Math.cos(Math.PI * u) / 2;
+        function buildTimeline(list, legTimes, dwell, dwellFirst) {
+          const segs = [];
+          let tt = 0;
+          list.forEach((f, i) => {
+            const k = waypointAt(f);
+            if (k >= 0 && dwell > 0 && (i > 0 || dwellFirst)) { segs.push({ type: "dwell", t0: tt, t1: tt + dwell, f0: f, f1: f, k }); tt += dwell; }
+            if (i + 1 < list.length) { segs.push({ type: "leg", t0: tt, t1: tt + legTimes[i], f0: f, f1: list[i + 1], k: -1 }); tt += legTimes[i]; }
+          });
+          return { segs, total: tt, i: 0 };
+        }
+        function sample(tl, e) {
+          const segs = tl.segs;
+          if (!segs.length) return { f: stops[stops.length - 1], type: "leg", k: -1 };
+          let i = tl.i;
+          if (e < segs[i].t0) i = 0;
+          while (i < segs.length - 1 && e >= segs[i].t1) i++;
+          tl.i = i;
+          const sg = segs[i];
+          if (sg.type === "dwell") return { f: sg.f0, type: "dwell", k: sg.k };
+          const u = clamp((e - sg.t0) / ((sg.t1 - sg.t0) || 1), 0, 1);
+          return { f: sg.f0 + (sg.f1 - sg.f0) * easeSine(u), type: "leg", k: -1 };
+        }
+        // phase B: every leg takes about the same time, a little longer when it is longer, never faster than MAX_SPEED
+        const lens = [];
+        for (let i = 0; i + 1 < stops.length; i++) lens.push((stops[i + 1] - stops[i]) * routeLength);
+        const avgLen = lens.reduce((a, b) => a + b, 0) / (lens.length || 1);
+        let legsB = lens.map((len) => Math.max(TIMING.MIN_LEG, len / TIMING.MAX_SPEED, TIMING.B_LEG * (0.55 + 0.45 * len / (avgLen || 1))));
+        const dwellsB = stops.filter((f, i) => waypointAt(f) >= 0 && (i > 0 || overview)).length;
+        const rawB = legsB.reduce((a, b) => a + b, 0) + dwellsB * TIMING.B_DWELL;
+        const scaleB = clamp(rawB, TIMING.B_MIN, TIMING.B_MAX) / (rawB || 1);
+        legsB = legsB.map((v) => v * scaleB);
+        const tlB = buildTimeline(stops, legsB, TIMING.B_DWELL * scaleB, overview);
+        const durB = Math.max(tlB.total, 1);
+        // phase A: one eased stroke along the whole route; the waypoints flash as the line passes them
+        let tlA = null;
+        if (overview) tlA = buildTimeline([fractions[0], fractions[fractions.length - 1]], [TIMING.A_TOTAL], 0, false);
+        const durA = overview ? tlA.total : 0, durT = overview ? TIMING.TRANSITION : 0;
         measure();
         const zEnd = zoomNear;
         const zReal = clamp(Math.max(zEnd, 0.9), 0.3, Z_MAX);
-        const zA = clamp(zoomFar * 1.5, 0.35, 0.55);
+        const zA = clamp(zoomFar, 0.08, 0.6); // phase A looks at the whole archipelago from a fixed spot
         zoom = zReal;
         applyScale();
         scroller.scrollLeft = 0; scroller.scrollTop = 0;
@@ -997,13 +1045,11 @@
           for (const layer of routeLayers) layer.setAttribute("mask", "url(#jr-mk2)");
         }
         let phase = overview ? "A" : "B";
-        let shownCount = -1, lastSea = null, raf = 0, done = false, lastStep = 0, lastTick = 0, goalSounded = false;
+        let shownCount = -1, lastSea = null, lastSurface = undefined, raf = 0, done = false;
         let camX = 0, camY = 0, camInit = false;
         const dropped = new Set();
         const t0 = performance.now();
         const smooth = (a, b, v) => { const q = clamp((v - a) / (b - a), 0, 1); return q * q * (3 - 2 * q); };
-        const easeB = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
-        const easeA = (u) => 0.5 - Math.cos(Math.PI * u) / 2;
         const lerp = (a, b, v) => a + (b - a) * v;
         const setCamera = (cx, cy, zc) => {
           const s = zc / zReal;
@@ -1021,36 +1067,32 @@
           for (const layer of routeLayers) layer.removeAttribute("mask");
           maskRoute.style.strokeDasharray = "1000 1000";
           for (const m of marks) m.classList.remove("drop");
-          sfx.stopSea();
           phase = "T";
         }
 
         function frame(now) {
           const e = now - t0;
           if (phase === "A") {
-            const a = clamp(e / durA, 0, 1);
-            const f = easeA(a) * fractions[fractions.length - 1];
+            const sa = sample(tlA, e);
+            const f = sa.f;
             maskRoute.style.strokeDasharray = `${(f * 1000).toFixed(1)} 1000`;
             for (let k = 0; k < marks.length; k++) {
-              if (fractions[k] <= f + 1e-6 && !dropped.has(k)) { dropped.add(k); marks[k].classList.add("drop"); flash(k); sfx.chime(k); }
+              if (fractions[k] <= f + 1e-6 && !dropped.has(k)) { dropped.add(k); marks[k].classList.add("drop"); flash(k); } // phase A is silent
             }
-            if (now - lastTick > 85) { lastTick = now; sfx.tick(); }
-            const p = pointAt(f);
-            if (!camInit) { camX = p.x; camY = p.y; camInit = true; }
-            camX += (p.x - camX) * 0.1; camY += (p.y - camY) * 0.1;
+            if (!camInit) { camInit = true; camX = bounds ? (bounds[0] + bounds[2]) / 2 : width / 2; camY = bounds ? (bounds[1] + bounds[3]) / 2 : height / 2; }
             setCamera(camX, camY, zA);
-            if (a >= 1) endA();
+            if (e >= durA) endA();
           } else if (phase === "T") {
             const q = smooth(0, 1, (e - durA) / durT);
             const s0 = pointAt(fFrom);
             setCamera(lerp(camX, s0.x, q), lerp(camY, s0.y, q), lerp(zA, zReal, q));
-            if (e >= durA + durT) { phase = "B"; lastStep = now; }
+            if (e >= durA + durT) phase = "B";
           } else {
-            const raw = clamp((e - durA - durT) / durB, 0, 1);
+            const eb = e - durA - durT;
+            const raw = clamp(eb / durB, 0, 1);
             if (mark.style.display === "none") mark.style.display = "";
-            let acc = easeB(raw) * sum, i = 0;
-            while (i < weights.length - 1 && acc > weights[i]) { acc -= weights[i]; i++; }
-            const f = stops[i] + (stops[i + 1] - stops[i]) * clamp(acc / weights[i], 0, 1);
+            const sb = sample(tlB, eb);
+            const f = sb.f;
             const p = pointAt(f);
             const cit = Math.round(citationsAt(f));
             const sea = onSea(cit);
@@ -1058,20 +1100,20 @@
               lastSea = sea;
               pin.style.display = sea ? "none" : ""; ship.style.display = sea ? "" : "none";
               note.setAttribute("y", sea ? -54 : -30);
-              if (sea) sfx.startSea(); else sfx.stopSea();
             }
+            const want = sb.type === "leg" ? (sea ? "sea" : "land") : null; // silent while resting at a waypoint
+            if (want !== lastSurface) { lastSurface = want; sfx.surface(want); }
             mark.setAttribute("transform", `translate(${f1(p.x)} ${f1(p.y)})`);
             if (sea) {
               const dir = p.tx < 0 ? -1 : 1;
               const tilt = clamp(Math.atan2(p.ty * dir, Math.abs(p.tx)) * 180 / Math.PI, -14, 14);
               ship.setAttribute("transform", `translate(0 3) rotate(${f1(tilt * dir)}) scale(${0.78 * dir} 0.78)`);
-            } else if (now - lastStep > 230) { lastStep = now; sfx.step(); }
+            }
             if (cit !== shownCount) { shownCount = cit; note.textContent = t(cit === 1 ? "jr.now_note_one" : "jr.now_note", { n: number(cit) }); }
             maskInk.style.strokeDasharray = `${(f * 1000).toFixed(1)} 1000`;
             for (let k = 0; k < marks.length; k++) {
               if (fractions[k] <= f + 1e-6 && !marks[k].classList.contains("shown") && marks[k].classList.contains("done")) { marks[k].classList.add("shown"); sfx.chime(k); }
             }
-            if (goalF >= 0 && !goalSounded && f >= goalF) { goalSounded = true; sfx.flap(); }
             const zc = zReal + (zEnd - zReal) * smooth(0.08, 0.95, raw);
             const w = smooth(0.7, 1, raw);
             const target = viewCenter || { x: p.x, y: p.y };
@@ -1104,7 +1146,7 @@
           center();
           svg.classList.add("landing");
           setTimeout(() => svg.classList.remove("landing"), 700);
-          sfx.stopSea();
+          sfx.surface(null);
           sfx.release();
           resolve();
         }
