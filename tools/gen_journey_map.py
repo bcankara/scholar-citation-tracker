@@ -649,9 +649,10 @@ def lighthouse(x,y):
     s=f'<path d="M{x-26} {y+4} l8 -10 l10 4 l8 -8 l12 6 l10 -4 l6 12 Z" class="ln" style="fill:var(--surf)"/><path d="M{x-4} {y} l-3 -50 l14 0 l-3 50 Z" class="ln" style="fill:var(--surf)"/><path d="M{x} {y-46} l-2 0 M{x-3} {y-34} l9 0 M{x-5} {y-20} l11 0" class="nl"/>'
     s+=f'<path d="M{x-8} {y-50} l16 0 l-2 -8 l-12 0 Z M{x-6} {y-58} l6 -9 l6 9" class="ln" style="fill:var(--surf)"/><path d="M{x+10} {y-55} l22 -6 M{x+10} {y-53} l24 2 M{x-10} {y-55} l-22 -6 M{x-10} {y-53} l-24 2" class="nl" stroke-dasharray="3 3"/>'
     return s
-lights="".join(lighthouse(x,y) for x,y in [(905,1425),(1640,795),(2492,1452),(2300,1062),(1585,1330),(760,1000)])
-sea="".join([ship(1150,1420,1),ship(1300,1180,.7),ship(1650,960,.8),ship(2560,1250,.8),ship(2300,1130,.7),ship(1250,1900,.8),ship(300,1000,.7),ship(2750,1560,.7),
-             monster(900,1800),monster(2650,1880),fish(1050,1330),fish(2540,1100),fish(1700,1150),fish(300,1850),fish(2900,1950),fish(450,500),fish(1900,200),fish(3050,1400),lights])
+LIGHTS=[(905,1425),(1640,795),(2492,1452),(2300,1062),(1585,1330),(760,1000)]
+lights="".join(lighthouse(x,y) for x,y in LIGHTS)
+SHIPS=[(1150,1420,1),(1300,1180,.7),(1650,960,.8),(2560,1250,.8),(2300,1130,.7),(1250,1900,.8),(300,1000,.7),(2750,1560,.7)]
+sea="".join([monster(900,1800),monster(2650,1880),fish(1050,1330),fish(2540,1100),fish(1700,1150),fish(300,1850),fish(2900,1950),fish(450,500),fish(1900,200),fish(3050,1400),lights])
 rocks_sea="".join(rock(x,y,6) for x,y in [(1000,1250),(1100,1650),(1750,1100),(2500,1650),(2650,1200),(450,1000),(480,990),(2900,1850),(1450,250),(200,600),(2000,1950),(1200,1500)])
 
 # compass
@@ -709,6 +710,21 @@ for name,x,y,sz in PLACED:
     lab_svg+=f'<text x="{f(x)}" y="{f(y)}" text-anchor="middle" class="cap sm" data-jl="{name}" data-up="1" style="--fs:{sz};--ls:2"></text>'
 
 isle_boxes="|".join(",".join(str(int(v)) for v in (min(p[0] for p in ds_),min(p[1] for p in ds_),max(p[0] for p in ds_),max(p[1] for p in ds_))) for ds_ in LANDS)
+# ---- ambient motion: a few elements moved by CSS only (kept outside the wobble filter, so nothing is re-filtered)
+amb=""
+for i,(x,y,k) in enumerate(SHIPS):
+    amb+=f'<g transform="translate({x} {y})"><g class="amb-ship" style="--i:{i}">{ship(0,0,k)}</g></g>'
+random.seed(77)
+for i in range(70):
+    x=random.uniform(60,3140); y=random.uniform(60,1940)
+    if onland((x,y)) or min(math.hypot(x-a,y-b) for a,b in cd[::3])<60: continue
+    amb+=f'<g transform="translate({f(x)} {f(y)})"><path class="wv amb-wave" style="--i:{i}" d="M0 0 q4 -4 8 0 t8 0 t8 0"/></g>'
+for i,(x,y) in enumerate([(500,380),(1500,300),(2300,160),(2900,1250),(1000,1950),(300,1150),(2000,1900),(2600,700)]):
+    amb+=f'<g transform="translate({x} {y})"><g class="amb-bird" style="--i:{i}"><path class="nl" d="M-7 0 q3.5 -5 7 0 q3.5 -5 7 0"/></g></g>'
+for i,(x,y) in enumerate([(1390,686),(1326,612),(2326,1522)]):
+    amb+=f'<g transform="translate({x} {y})"><g class="amb-smoke" style="--i:{i}"><path class="nl" d="M0 0 c-6 -8 8 -14 0 -24 c-6 -8 8 -14 2 -24"/></g></g>'
+for i,(x,y) in enumerate(LIGHTS):
+    amb+=f'<g transform="translate({x} {y-56})"><path class="nl amb-beam" style="--i:{i}" d="M-48 0 L48 0"/></g>'
 wpd=",".join(f"{d/L:.5f}" for d in WPD)
 svg=f'''<svg id="jr-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" data-w="{W}" data-h="{H}" data-isles="{isle_boxes}" aria-hidden="true">
 <defs>
@@ -727,6 +743,7 @@ svg=f'''<svg id="jr-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}
 <g id="lane">{lane}</g>
 <g id="jr-route-g"><path id="jr-route" d="{dpath}" class="rt" data-wp="{wpd}"/></g>
 </g>
+<g id="amb">{amb}</g>
 <g id="jr-dyn"></g>
 </svg>'''
 svg=re.sub(r' fill="([^"]+)"',lambda m:' style="fill:'+m.group(1)+'"',svg)

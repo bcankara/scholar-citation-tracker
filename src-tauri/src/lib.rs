@@ -889,6 +889,15 @@ async fn mark_journey_seen(state: State<'_, AppState>, profile_id: String, thres
     with_db(&state, move |conn| db::mark_journey_seen(conn, &profile_id, &thresholds)).await
 }
 
+/// The full opening animation of the Journey page was played once.
+#[tauri::command]
+async fn mark_journey_intro_seen(state: State<'_, AppState>, profile_id: String) -> CmdResult<()> {
+    if lock(&state.settings).profile_id != profile_id {
+        return Ok(());
+    }
+    with_db(&state, move |conn| db::set_journey_intro_seen(conn, &profile_id)).await
+}
+
 /// Stores the goal of one year (0 clears it).
 #[tauri::command]
 async fn set_year_goal(state: State<'_, AppState>, year: i32, target: i64) -> CmdResult<()> {
@@ -1507,6 +1516,7 @@ pub fn run() {
             get_panel_countries,
             get_journey,
             mark_journey_seen,
+            mark_journey_intro_seen,
             set_year_goal,
             mark_countries_seen,
             get_citers_meta,

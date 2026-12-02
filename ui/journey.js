@@ -12,7 +12,7 @@
   const SVGNS = "http://www.w3.org/2000/svg";
   const Z_MAX = 1.6;
   const Z_STEP = 1.3;
-  const FAR_BELOW = 0.5; // below this zoom the small labels are hidden
+  const FAR_BELOW = 0.3; // at least this zoom: below it (or near the whole-map zoom) the small labels are hidden
   // the sea crossings: between the last waypoint of one island and the first of the next (indexes in WAYPOINTS):
   // 100 -> 150, 1000 -> 1500 and 5000 -> 7500. The ship sails there.
   const SEA_SPANS = [[6, 7], [14, 15], [19, 20]];
@@ -44,7 +44,8 @@
     let svg = null, route = null, routeLength = 0, fractions = null, dyn = null, inkGroup = null;
     let width = 0, height = 0, isles = [], bounds = null;
     let zoom = 0, zoomNear = 1, zoomFar = 0.2, userZoomed = false;
-    let marker = null; // {x, y} of the current position, in map units
+    let marker = null;
+    let viewCenter = null; // where the default view is centred (the pin and the stretch ahead) // {x, y} of the current position, in map units
     let drawn = false; // the ink was drawn once since the page was opened
     let busy = null;
     let loading = null;
@@ -71,6 +72,9 @@
           const mask = el("mask", { id: "jr-mk", maskUnits: "userSpaceOnUse", x: 0, y: 0, width, height });
           mask.append(el("path", { id: "jr-mk-path", d: route.getAttribute("d"), pathLength: 1000, class: "mk" }));
           $("defs", svg).append(mask);
+          const mask2 = el("mask", { id: "jr-mk2", maskUnits: "userSpaceOnUse", x: 0, y: 0, width, height });
+          mask2.append(el("path", { id: "jr-mk2-path", d: route.getAttribute("d"), pathLength: 1000, class: "mk" }));
+          $("defs", svg).append(mask2);
           inkGroup.insertBefore(el("path", { d: route.getAttribute("d"), class: "halo" }), route);
           inkGroup.append(el("path", { id: "jr-ink", d: route.getAttribute("d"), class: "ink", mask: "url(#jr-mk)" }));
           measure();
@@ -131,7 +135,7 @@
     // ------------------------------------------------------------ marks
     const f1 = (v) => v.toFixed(1);
 
-    function waypointMark(k, p, state, title) {
+    function waypointMark(k, p, state, title, hideNum) {
       const { x, y } = p;
       const { nx, ny } = normal(p);
       const group = el("g", { class: "wm " + state, style: `--at:${f1(fractions[k] * 100)}` });
@@ -141,11 +145,11 @@
       const label = WAYPOINTS[k] === WAYPOINTS[WAYPOINTS.length - 1] && model.total > WAYPOINTS[WAYPOINTS.length - 1]
         ? number(WAYPOINTS[k]) + "+" : number(WAYPOINTS[k]);
       if (state === "next") {
+        // the NEXT stop is drawn in ink (dashed double ring), never in the accent colour of the current position
         group.append(el("path", { d: `M${f1(x - 12)} ${f1(y - 1)} C${f1(x - 11)} ${f1(y - 11)} ${f1(x + 9)} ${f1(y - 13)} ${f1(x + 12)} ${f1(y - 1)} C${f1(x + 13)} ${f1(y + 10)} ${f1(x - 8)} ${f1(y + 12)} ${f1(x - 11)} ${f1(y + 2)}`, class: "nxt" }));
         group.append(el("path", { d: `M${f1(x - 8)} ${f1(y - 8)} C${f1(x - 3)} ${f1(y - 13)} ${f1(x + 7)} ${f1(y - 11)} ${f1(x + 10)} ${f1(y - 5)}`, class: "nxt thin" }));
         group.append(el("circle", { cx: f1(x), cy: f1(y), r: 2.6, class: "nxt-d" }));
-        group.append(el("text", { x: f1(x + nx * 28), y: f1(y + ny * 28 + 7), "text-anchor": "middle", class: "wn nx keep" }, label));
-        return group;
+        return group; // its label ("next 150 · 11 to go") is placed with the other labels, see liveMarks
       }
       if (state === "done") {
         group.append(el("path", { d: ring, class: "wc done" }));
@@ -154,11 +158,12 @@
         group.append(el("path", { d: ring, class: "wc" }));
         group.append(el("path", { d: `M${f1(x - 2.5)} ${f1(y)} l5 0 M${f1(x)} ${f1(y - 2.5)} l0 5`, class: "wc fut" }));
       }
-      group.append(el("text", { x: f1(x + nx * 19), y: f1(y + ny * 19 + 5), "text-anchor": "middle", class: "wn" + (state === "done" ? " dn" : "") + major }, label));
+      if (!hideNum) group.append(el("text", { x: f1(x + nx * 19), y: f1(y + ny * 19 + 5), "text-anchor": "middle", class: "wn" + (state === "done" ? " dn" : "") + major }, label));
       return group;
     }
 
     // ------------------------------------------------------------ the pin (or ship), its note and the goal pennant
+    const isFar = () => zoom < Math.max(FAR_BELOW, zoomFar * 1.3);
     const textWidth = (str, px) => str.length * px * 0.56;
     const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
     const overlap = (box, others) => others.reduce((n, o) => n + (hit(box, o) ? 1 : 0), 0);
@@ -167,31 +172,71 @@
     /** The goal in citations the helm shows now (the draft while it is turned, else the saved one). */
     const goalNow = () => (wheels.target ? draft.target : model && model.goal_target ? model.goal_target : 0);
 
-    /** Builds the current mark and the goal pennant, placing the labels so that nothing overlaps. */
+    const glyphBox = (p, sea) => (sea ? { x0: p.x - 26, y0: p.y - 52, x1: p.x + 26, y1: p.y + 8 } : { x0: p.x - 11, y0: p.y - 42, x1: p.x + 11, y1: p.y });
+
+    /** A waypoint number is not drawn when the marker stands on (or its glyph covers) that waypoint:
+     *  the "now N" note already says it. */
+    function numHidden(k, total) {
+      const q = pointAt(fractions[k]);
+      const mp = pointAt(fractionAt(Math.min(total, WAYPOINTS[WAYPOINTS.length - 1])));
+      if (Math.hypot(q.x - mp.x, q.y - mp.y) < 34) return true;
+      const { nx, ny } = normal(q);
+      const lx = q.x + nx * 19, ly = q.y + ny * 19 + 5, lw = textWidth(number(WAYPOINTS[k]), 15.5) / 2 + 6;
+      return hit(glyphBox(mp, onSea(total)), { x0: lx - lw, y0: ly - 16, x1: lx + lw, y1: ly + 6 });
+    }
+
+    /** The best of eight places round a point for a label (two distances); a short ink leader is
+     *  wanted when even the best one is taken. */
+    function bestSpot(px, py, text, fs, rx, ry, used) {
+      const w = textWidth(text, fs) + 6;
+      const out = [];
+      for (const k of [1, 1.9]) {
+        for (const [dx, dy] of [[1, -1], [-1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [1, 0], [-1, 0]]) {
+          const tx = px + dx * rx * k;
+          const ty = py + dy * ry * k + (dy > 0 ? fs * 0.8 : dy === 0 ? fs * 0.35 : 0);
+          const anchor = dx > 0 ? "start" : dx < 0 ? "end" : "middle";
+          const x0 = dx > 0 ? tx : dx < 0 ? tx - w : tx - w / 2;
+          const box = { x0, y0: ty - fs, x1: x0 + w, y1: ty + 5 };
+          out.push({ tx, ty, anchor, box, score: overlap(box, used), far: k > 1 });
+        }
+      }
+      out.sort((u, v) => u.score - v.score);
+      return out[0];
+    }
+    const leader = (px, py, spot) => el("path", { d: `M${f1(px)} ${f1(py)} L${f1(spot.anchor === "start" ? spot.box.x0 : spot.anchor === "end" ? spot.box.x1 : (spot.box.x0 + spot.box.x1) / 2)} ${f1(spot.ty - 5)}`, class: "leader" });
+
+    /** Builds the current mark, the next-stop label and the goal pennant. The labels are placed so that they
+     *  avoid each other, the waypoint numbers, the place names and the glyphs; when nothing fits, a leader line is drawn. */
     function liveMarks(total) {
       const shown = Math.min(total, WAYPOINTS[WAYPOINTS.length - 1]);
       const p = pointAt(fractionAt(shown));
       marker = { x: p.x, y: p.y };
       const sea = onSea(total);
-      const used = [sea ? { x0: p.x - 26, y0: p.y - 52, x1: p.x + 26, y1: p.y + 8 } : { x0: p.x - 11, y0: p.y - 42, x1: p.x + 11, y1: p.y }];
-      // the waypoint numbers near the marker are obstacles too (their size follows the zoom)
+      const used = [glyphBox(p, sea)];
       const tb = clamp(0.75 / zoom, 1, 2.2), tbw = clamp(12 / (15.5 * zoom), 1, 5);
       const nextK = nextIndex(total);
+      // waypoint numbers that are drawn (their size follows the zoom); those near the marker or near the next stop matter
+      const nextAt = nextK >= 0 ? pointAt(fractions[nextK]) : null;
       WAYPOINTS.forEach((n, k) => {
+        if (k === nextK) return;
         const q = pointAt(fractions[k]);
-        if (Math.hypot(q.x - p.x, q.y - p.y) > 160 * tb) return;
-        const big = k === nextK, keep = big || MAJOR.has(n);
-        if (zoom < FAR_BELOW && !keep) return;
-        const fs = (big ? 20 : 15.5) * (keep ? tbw : tb), off = (big ? 28 : 19) * (keep ? Math.max(tbw, 1) : 1);
+        if (Math.hypot(q.x - p.x, q.y - p.y) > 200 * tb && !(nextAt && Math.hypot(q.x - nextAt.x, q.y - nextAt.y) < 200 * tb)) return;
+        const keep = MAJOR.has(n);
+        if (isFar() && !keep) return;
+        if (numHidden(k, total)) return;
+        const fs = 15.5 * (keep ? tbw : tb), off = 19 * (keep ? Math.max(tbw, 1) : 1);
         const { nx, ny } = normal(q);
-        const lx = q.x + nx * off, ly = q.y + ny * off + (big ? 7 : 5), lw = textWidth(number(n), fs) / 2 + 6;
+        const lx = q.x + nx * off, ly = q.y + ny * off + 5, lw = textWidth(number(n), fs) / 2 + 6;
         used.push({ x0: lx - lw, y0: ly - fs, x1: lx + lw, y1: ly + 6 });
       });
-      // the names drawn on the map are obstacles too (settlements, regions; the small ones are hidden when zoomed out)
+      // the names drawn on the map (settlements, regions; the small ones are hidden when zoomed out)
       for (const lb of labelBoxes) {
-        if (zoom < FAR_BELOW && lb.small) continue;
-        if (Math.hypot(lb.cx - p.x, lb.cy - p.y) < 260 * tb) used.push(lb);
+        if (isFar() && lb.small) continue;
+        if (Math.hypot(lb.cx - p.x, lb.cy - p.y) < 280 * tb || (nextAt && Math.hypot(lb.cx - nextAt.x, lb.cy - nextAt.y) < 280 * tb)) used.push(lb);
       }
+      // the glyph of the next waypoint
+      let nextPt = null;
+      if (nextK >= 0) { nextPt = pointAt(fractions[nextK]); used.push({ x0: nextPt.x - 15, y0: nextPt.y - 15, x1: nextPt.x + 15, y1: nextPt.y + 15 }); }
       let pens = null;
       const goal = goalNow();
       let flagRect = null;
@@ -203,7 +248,7 @@
         // the pennant always stands upright (pole vertical, flag on top, flying left or right); when the
         // spot is taken the pole gets taller, the pennant is never turned
         const tries = [];
-        for (const rise of [62, 96, 130]) for (const dir of [1, -1]) {
+        for (const rise of [62, 96, 130, 164]) for (const dir of [1, -1]) {
           const top = gp.y - rise;
           const x0 = dir > 0 ? gp.x - 3 : gp.x - w, x1 = dir > 0 ? gp.x + w : gp.x + 3;
           tries.push({ dir, top, rise, boxes: [{ x0: gp.x - 3, y0: top - 3, x1: gp.x + 3, y1: gp.y }, { x0, y0: top - 2, x1, y1: top + 24 }] });
@@ -215,7 +260,7 @@
         const d = o.dir, top = o.top;
         g.append(el("path", { d: `M${f1(gp.x)} ${f1(gp.y)} L${f1(gp.x)} ${f1(top - 3)}`, class: "ln pole" }));
         g.append(el("circle", { cx: f1(gp.x), cy: f1(gp.y), r: 2.6, class: "pole-foot" }));
-        g.append(el("path", { d: `M${f1(gp.x)} ${f1(top)} Q${f1(gp.x + 20 * d)} ${f1(top + 3)} ${f1(gp.x + 38 * d)} ${f1(top + 10)} Q${f1(gp.x + 20 * d)} ${f1(top + 17)} ${f1(gp.x)} ${f1(top + 20)} Z`, class: "flag" }));
+        g.append(el("path", { style: `--ox:${d > 0 ? "0%" : "100%"}`, d: `M${f1(gp.x)} ${f1(top)} Q${f1(gp.x + 20 * d)} ${f1(top + 3)} ${f1(gp.x + 38 * d)} ${f1(top + 10)} Q${f1(gp.x + 20 * d)} ${f1(top + 17)} ${f1(gp.x)} ${f1(top + 20)} Z`, class: "flag" }));
         g.append(el("text", { x: f1(gp.x + 44 * d), y: f1(top + 15), class: "fl-t", "text-anchor": d > 0 ? "start" : "end" }, text));
         pens = el("g", { class: "pens" });
         pens.append(g);
@@ -237,15 +282,25 @@
         cur.append(el("path", { d: `M${f1(x)} ${f1(y)} C${f1(x - 4)} ${f1(y - 8)} ${f1(x - 9)} ${f1(y - 13)} ${f1(x - 9)} ${f1(y - 19)} A9 9 0 1 1 ${f1(x + 9)} ${f1(y - 19)} C${f1(x + 9)} ${f1(y - 13)} ${f1(x + 4)} ${f1(y - 8)} ${f1(x)} ${f1(y)} Z`, class: "pin" }));
         cur.append(el("circle", { cx: f1(x), cy: f1(y - 19), r: 3.4, class: "pin-d" }));
       }
-      // the note: above right, above left, below right, below left; the first spot that is free
-      const text = total > WAYPOINTS[WAYPOINTS.length - 1] ? t("jr.note_over", { n: number(WAYPOINTS[WAYPOINTS.length - 1]) })
-        : t(total === 1 ? "jr.note_one" : "jr.note", { n: number(total) });
-      const w = textWidth(text, 16 * tb) + 6;
-      const up = sea ? y - 54 * tb : y - 30 * tb, down = y + 28 * tb;
-      const spots = [[x + 16 * tb, up, 1], [x - 16 * tb, up, -1], [x + 16 * tb, down, 1], [x - 16 * tb, down, -1], [x + 16 * tb, up - 26 * tb, 1], [x - 16 * tb, up - 26 * tb, -1]].map(([tx, ty, dir]) => ({ tx, ty, dir, box: { x0: dir > 0 ? tx : tx - w, y0: ty - 16 * tb, x1: dir > 0 ? tx + w : tx, y1: ty + 4 } }));
-      spots.sort((u, v) => overlap(u.box, used) - overlap(v.box, used));
-      const best = spots[0];
-      cur.append(el("text", { x: f1(best.tx), y: f1(best.ty), class: "note keep", "text-anchor": best.dir > 0 ? "start" : "end" }, text));
+      // the note "now N": eight places round the glyph
+      const text = total > WAYPOINTS[WAYPOINTS.length - 1] ? t("jr.now_note_over", { n: number(WAYPOINTS[WAYPOINTS.length - 1]) })
+        : t(total === 1 ? "jr.now_note_one" : "jr.now_note", { n: number(total) });
+      const gy = sea ? y - 26 : y - 21;
+      const note = bestSpot(x, gy, text, 17 * tb, (sea ? 32 : 16) * tb, (sea ? 30 : 24) * tb, used);
+      if (note.score > 0) cur.append(leader(x, gy, note));
+      cur.append(el("text", { x: f1(note.tx), y: f1(note.ty), class: "note keep", "text-anchor": note.anchor }, text));
+      used.push(note.box);
+      // the next stop: its label avoids the note, the goal flag, the numbers and the names
+      let nextLabel = null;
+      if (nextPt) {
+        const fs = 14 * tbw;
+        const label = isFar() ? number(WAYPOINTS[nextK]) : t("jr.next_label", { n: number(WAYPOINTS[nextK]), left: number(WAYPOINTS[nextK] - total) });
+        const spot = bestSpot(nextPt.x, nextPt.y, label, fs, 20 * Math.max(tbw, 1), 20 * Math.max(tbw, 1), used);
+        nextLabel = el("g", { class: "nxl" });
+        if (spot.score > 0) nextLabel.append(leader(nextPt.x, nextPt.y, spot));
+        nextLabel.append(el("text", { x: f1(spot.tx), y: f1(spot.ty), class: "wn nx keep", "text-anchor": spot.anchor }, label));
+      }
+      if (nextLabel) cur.append(nextLabel);
       return { pens, cur, flagRect };
     }
 
@@ -281,6 +336,8 @@
       return row && row.observed_at ? formatDate(row.observed_at) : "";
     }
 
+    document.addEventListener("visibilitychange", () => page.classList.toggle("paused", document.hidden));
+
     // ------------------------------------------------------------ waypoint note cards
     const card = $("#jrWpCard");
     let cardK = null, cardPinned = false, cardTimer = null;
@@ -315,13 +372,20 @@
       const w = card.offsetWidth, h = card.offsetHeight;
       let left = clamp(x + 14, 8, Math.max(8, cw - w - 8));
       let top = y - h - 16;
-      if (top < 8) top = Math.min(y + 22, Math.max(8, ch - h - 8));
+      if (top < 8) top = y + 22;
+      top = clamp(top, 8, Math.max(8, ch - h - 8));
       card.style.left = left + "px";
       card.style.top = top + "px";
     }
 
     function showCard(k, auto) {
       if (!model) return;
+      if (auto) {
+        // the automatic card only opens for a waypoint that is on screen
+        const q = pointAt(fractions[k]);
+        const sx = q.x * zoom - scroller.scrollLeft, sy = q.y * zoom - scroller.scrollTop;
+        if (sx < 0 || sy < 0 || sx > scroller.clientWidth || sy > scroller.clientHeight) return;
+      }
       clearTimeout(cardTimer);
       card.replaceChildren(...cardContent(k));
       card.hidden = false;
@@ -339,7 +403,7 @@
     }
 
     function wireMark(group, k, label) {
-      group.setAttribute("tabindex", zoom >= FAR_BELOW ? "0" : "-1");
+      group.setAttribute("tabindex", !isFar() ? "0" : "-1");
       group.setAttribute("role", "button");
       group.setAttribute("aria-label", label);
       group.addEventListener("pointerenter", () => { if (!cardPinned) showCard(k, false); });
@@ -386,7 +450,7 @@
         const title = state === "done"
           ? (date ? t("jr.stop_reached", { n: number(n), date }) : t("jr.stop_reached_nodate", { n: number(n) }))
           : t("jr.stop_ahead", { n: number(n) });
-        const mark = waypointMark(k, p, state, title);
+        const mark = waypointMark(k, p, state, title, numHidden(k, total));
         wireMark(mark, k, state === "done" ? title : t("jr.wp_ahead", { n: number(n), left: number(n - total) }));
         if (fractions[k] * 1000 <= start) mark.classList.add("old"); // already inked: no entrance
         marks.append(mark);
@@ -624,18 +688,23 @@
         bounds = [Math.min(...isles.map((b) => b[0])) - 80, Math.min(...isles.map((b) => b[1])) - 90, Math.max(...isles.map((b) => b[2])) + 80, Math.max(...isles.map((b) => b[3])) + 90];
         zoomFar = Math.max(Math.min(cw / (bounds[2] - bounds[0]), ch / (bounds[3] - bounds[1])) * 0.99, 0.08);
       } else zoomFar = Math.max(Math.min(cw / width, ch / height), 0.08);
-      // the island the pin is on (or the nearest one, at sea) with its neighbouring sea
-      let fit = 0.75;
-      if (marker && isles.length) {
-        let best = isles[0], bd = Infinity;
-        for (const b of isles) {
-          const dx = Math.max(b[0] - marker.x, 0, marker.x - b[2]), dy = Math.max(b[1] - marker.y, 0, marker.y - b[3]);
-          if (Math.hypot(dx, dy) < bd) { bd = Math.hypot(dx, dy); best = b; }
-        }
-        fit = Math.min(cw / ((best[2] - best[0]) * 1.2), ch / ((best[3] - best[1]) * 1.2));
+      // the default view: the waypoint behind, the pin and the next two waypoints, with a margin
+      let fit = 0.6;
+      viewCenter = null;
+      if (marker && model && model.total !== null && fractions) {
+        const total = model.total;
+        let prevK = 0;
+        WAYPOINTS.forEach((n, k) => { if (n <= total) prevK = k; });
+        const nextK = nextIndex(total);
+        const pts = [pointAt(fractions[prevK]), marker];
+        if (nextK >= 0) { pts.push(pointAt(fractions[nextK])); if (nextK + 1 < WAYPOINTS.length) pts.push(pointAt(fractions[nextK + 1])); }
+        const x0 = Math.min(...pts.map((q) => q.x)) - 150, x1 = Math.max(...pts.map((q) => q.x)) + 150;
+        const y0 = Math.min(...pts.map((q) => q.y)) - 150, y1 = Math.max(...pts.map((q) => q.y)) + 150;
+        fit = Math.min(cw / (x1 - x0), ch / (y1 - y0));
+        viewCenter = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
       }
-      zoomNear = clamp(fit, 0.5, 1.1);
-      if (zoomNear < zoomFar * 1.25) zoomNear = Math.min(1.1, zoomFar * 1.25);
+      zoomNear = clamp(fit, 0.35, 0.8);
+      if (zoomNear < zoomFar * 1.15) zoomNear = Math.min(0.8, zoomFar * 1.15);
     }
 
     function applyScale() {
@@ -646,11 +715,11 @@
       svg.style.setProperty("--sb", boost.toFixed(2));
       svg.style.setProperty("--tb", clamp(0.75 / zoom, 1, 2.2).toFixed(2));
       svg.style.setProperty("--dash", `${(7 * boost).toFixed(2)} ${(5 * boost).toFixed(2)}`);
-      page.classList.toggle("far", zoom < FAR_BELOW);
+      page.classList.toggle("far", isFar());
       modeText.textContent = t(zoom < (zoomNear + zoomFar) / 2 ? "jr.zoom_near" : "jr.zoom_all");
       // the main numbers stay about 12 px on screen even when the whole map is in view
       svg.style.setProperty("--tbw", clamp(12 / (15.5 * zoom), 1, 5).toFixed(2));
-      if (dyn) for (const g of dyn.querySelectorAll(".wm")) g.setAttribute("tabindex", zoom >= FAR_BELOW ? "0" : "-1");
+      if (dyn) for (const g of dyn.querySelectorAll(".wm")) g.setAttribute("tabindex", !isFar() ? "0" : "-1");
       if (!card.hidden) hideCard();
       if (drawn && model) refreshLive(false);
     }
@@ -671,8 +740,9 @@
 
     function center() {
       if (!marker) return;
-      scroller.scrollLeft = marker.x * zoom - scroller.clientWidth / 2;
-      scroller.scrollTop = marker.y * zoom - scroller.clientHeight / 2;
+      const c = viewCenter || marker;
+      scroller.scrollLeft = c.x * zoom - scroller.clientWidth / 2;
+      scroller.scrollTop = c.y * zoom - scroller.clientHeight / 2;
     }
 
     function resetView() {
@@ -757,6 +827,309 @@
 
     /** Inks the route (from the start, or only the new stretch when waypoints are new) and
      *  acknowledges the new waypoints once they have been shown. */
+    // ------------------------------------------------------------ sound: synthesised, only during the opening animation
+    const SOUND_KEY = "sct-journey-sound";
+    const soundOn = () => { try { return localStorage.getItem(SOUND_KEY) !== "0"; } catch (error) { return true; } };
+    const audioStats = { created: 0, closed: 0 };
+    window.Journey.audioStats = audioStats;
+    const sfx = (() => {
+      let ctx = null, master = null, noise = null, seaNodes = null, creakTimer = 0;
+      const ok = () => !!ctx && ctx.state === "running" && !document.hidden && soundOn();
+      function prime() {
+        if (ctx || !soundOn() || reduced.matches || document.hidden) return;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          ctx = new AC();
+          audioStats.created++;
+          master = ctx.createGain();
+          master.gain.value = 0;
+          master.connect(ctx.destination);
+          noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+          const data = noise.getChannelData(0);
+          for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+          const resume = ctx.resume();
+          if (resume && resume.catch) resume.catch(() => {});
+          master.gain.setTargetAtTime(0.06, ctx.currentTime, 0.2); // about -24 dBFS at the peak
+        } catch (error) { ctx = null; master = null; }
+      }
+      function burst(type, freq, q, peak, dur, offset = 0) {
+        if (!ok()) return;
+        const t = ctx.currentTime + offset;
+        const src = ctx.createBufferSource(); src.buffer = noise;
+        const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.004); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        src.connect(f); f.connect(g); g.connect(master);
+        src.start(t, Math.random() * 1.5, dur + 0.05);
+      }
+      const step = () => burst("lowpass", 420 + Math.random() * 160, 0.8, 0.9, 0.075);
+      const tick = () => burst("highpass", 3200 + Math.random() * 1200, 1, 0.35, 0.03);
+      const flap = () => { for (let i = 0; i < 3; i++) burst("bandpass", 1100, 1.4, 0.6, 0.06, i * 0.09); };
+      function chime(k) {
+        if (!ok()) return;
+        const t = ctx.currentTime, base = [523.25, 587.33, 659.25, 783.99, 880][k % 5];
+        for (const [mult, peak] of [[1, 0.5], [1.5, 0.22]]) {
+          const o = ctx.createOscillator(); o.type = "sine"; o.frequency.value = base * mult;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+          o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.95);
+        }
+      }
+      function creak() {
+        if (!ok()) return;
+        const t = ctx.currentTime;
+        const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(105, t + 0.24);
+        const lfo = ctx.createOscillator(); lfo.frequency.value = 38; const lg = ctx.createGain(); lg.gain.value = 14; lfo.connect(lg); lg.connect(o.frequency);
+        const f = ctx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 420; f.Q.value = 5;
+        const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.25, t + 0.04); g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+        o.connect(f); f.connect(g); g.connect(master);
+        o.start(t); lfo.start(t); o.stop(t + 0.3); lfo.stop(t + 0.3);
+      }
+      function startSea() {
+        if (!ok() || seaNodes) return;
+        const t = ctx.currentTime;
+        const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true;
+        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 520;
+        const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.45, t + 0.7);
+        const lfo = ctx.createOscillator(); lfo.frequency.value = 0.13; const lg = ctx.createGain(); lg.gain.value = 0.3; lfo.connect(lg); lg.connect(g.gain);
+        src.connect(lp); lp.connect(g); g.connect(master);
+        src.start(t); lfo.start(t);
+        seaNodes = { src, lfo, g };
+        const schedule = () => { creakTimer = setTimeout(() => { creak(); schedule(); }, 1600 + Math.random() * 1800); };
+        schedule();
+      }
+      function stopSea() {
+        clearTimeout(creakTimer);
+        if (!seaNodes || !ctx) { seaNodes = null; return; }
+        const n = seaNodes; seaNodes = null;
+        try { n.g.gain.cancelScheduledValues(ctx.currentTime); n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.12); } catch (error) { /* closing */ }
+        setTimeout(() => { try { n.src.stop(); n.lfo.stop(); } catch (error) { /* already stopped */ } }, 600);
+      }
+      function release() {
+        if (!ctx) return;
+        const c = ctx, m = master;
+        stopSea();
+        ctx = null; master = null; noise = null;
+        try { m.gain.setTargetAtTime(0, c.currentTime, 0.08); } catch (error) { /* closing */ }
+        setTimeout(() => { c.close().then(() => { audioStats.closed++; }, () => { audioStats.closed++; }); }, 700);
+      }
+      return { prime, step, tick, flap, chime, startSea, stopSea, release, ok };
+    })();
+    const soundBtn = $("#jrSound");
+    function paintSound() {
+      const on = soundOn();
+      soundBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      const label = t(on ? "jr.sound_on" : "jr.sound_off");
+      soundBtn.setAttribute("aria-label", label);
+      soundBtn.title = label;
+    }
+    soundBtn.addEventListener("click", () => {
+      try { localStorage.setItem(SOUND_KEY, soundOn() ? "0" : "1"); } catch (error) { /* not saved */ }
+      if (!soundOn()) sfx.release();
+      paintSound();
+    });
+    paintSound();
+    document.addEventListener("visibilitychange", () => { if (document.hidden) sfx.release(); });
+
+    // ------------------------------------------------------------ the opening animation
+    let introDone = false;
+    let intro = null;
+    const skipLink = $("#jrSkip");
+
+    /** Citations at a place on the route (the inverse of fractionAt). */
+    function citationsAt(f) {
+      if (f <= 0) return 0;
+      const last = WAYPOINTS.length - 1;
+      if (f >= fractions[last]) return WAYPOINTS[last];
+      let k = 0;
+      while (k + 1 < last && fractions[k + 1] <= f) k++;
+      const span = fractions[k + 1] - fractions[k] || 1;
+      return WAYPOINTS[k] + (WAYPOINTS[k + 1] - WAYPOINTS[k]) * (f - fractions[k]) / span;
+    }
+
+    function finishIntro() { if (intro) intro.finish(); }
+
+    /** Phase A (first time in a session): the whole route draws itself and the waypoints drop in.
+     *  Phase B: the camera returns to the start and the pin travels to the current total, inking the route in blue. */
+    function runIntro(fFrom, fTo, alive, overview) {
+      return new Promise((resolve) => {
+        const stops = [fFrom];
+        fractions.forEach((fr) => { if (fr > fFrom + 1e-4 && fr < fTo - 1e-4) stops.push(fr); });
+        stops.push(fTo);
+        const weights = [];
+        for (let i = 0; i + 1 < stops.length; i++) weights.push(0.8 + 0.2 * clamp((stops[i + 1] - stops[i]) * routeLength / 500, 0, 2));
+        const sum = weights.reduce((a, b) => a + b, 0);
+        const durA = overview ? 6200 : 0, durT = overview ? 1000 : 0;
+        const durB = clamp(5200 + 300 * (stops.length - 1), 6500, 9500);
+        measure();
+        const zEnd = zoomNear;
+        const zReal = clamp(Math.max(zEnd, 0.9), 0.3, Z_MAX);
+        const zA = clamp(zoomFar * 1.5, 0.35, 0.55);
+        zoom = zReal;
+        applyScale();
+        scroller.scrollLeft = 0; scroller.scrollTop = 0;
+        scroller.style.overflow = "hidden";
+        canvas.classList.add("camera");
+        svg.classList.add("intro");
+        const cw = scroller.clientWidth, ch = scroller.clientHeight;
+        const maskInk = $("#jr-mk-path", svg), maskRoute = $("#jr-mk2-path", svg);
+        const routeLayers = [route, ...svg.querySelectorAll("#jr-route-g .halo")];
+        maskInk.style.strokeDasharray = "0 1000";
+        const marks = [...dyn.querySelectorAll(".marks > .wm")];
+        // the travelling mark: a pin on land, a ship at sea, with its counter
+        const mark = el("g", { class: "intro-mark" });
+        const pin = el("g", {});
+        pin.append(el("path", { d: "M0 0 C-4 -8 -9 -13 -9 -19 A9 9 0 1 1 9 -19 C9 -13 4 -8 0 0 Z", class: "pin" }));
+        pin.append(el("circle", { cx: 0, cy: -19, r: 3.4, class: "pin-d" }));
+        const ship = el("g", {});
+        ship.append(el("path", { d: "M-26 0 Q0 14 30 -2 L24 -8 L-20 -8 Z", class: "ship-hull" }));
+        ship.append(el("path", { d: "M0 -8 L0 -52 M0 -50 L20 -12 L0 -12 M-1 -44 L-16 -14 L-1 -14", class: "ship-sail" }));
+        ship.append(el("path", { d: "M0 -52 l10 3 l-10 3", class: "ship-flag" }));
+        const note = el("text", { x: 16, y: -30, class: "note keep" }, "");
+        mark.append(pin, ship, note);
+        mark.style.display = "none";
+        dyn.append(mark);
+        const goalF = model.year_start !== null && model.goal_target ? fractionAt(model.year_start + model.goal_target) : -1;
+        if (overview) {
+          svg.classList.add("pa");
+          maskRoute.style.strokeDasharray = "0 1000";
+          for (const layer of routeLayers) layer.setAttribute("mask", "url(#jr-mk2)");
+        }
+        let phase = overview ? "A" : "B";
+        let shownCount = -1, lastSea = null, raf = 0, done = false, lastStep = 0, lastTick = 0, goalSounded = false;
+        let camX = 0, camY = 0, camInit = false;
+        const dropped = new Set();
+        const t0 = performance.now();
+        const smooth = (a, b, v) => { const q = clamp((v - a) / (b - a), 0, 1); return q * q * (3 - 2 * q); };
+        const easeB = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+        const easeA = (u) => 0.5 - Math.cos(Math.PI * u) / 2;
+        const lerp = (a, b, v) => a + (b - a) * v;
+        const setCamera = (cx, cy, zc) => {
+          const s = zc / zReal;
+          canvas.style.transform = `translate(${(cw / 2 - cx * zReal * s).toFixed(1)}px, ${(ch / 2 - cy * zReal * s).toFixed(1)}px) scale(${s.toFixed(4)})`;
+        };
+        const flash = (k) => {
+          const q = pointAt(fractions[k]);
+          const ring = el("circle", { cx: f1(q.x), cy: f1(q.y), r: 8, class: "flash" });
+          dyn.append(ring);
+          setTimeout(() => ring.remove(), 900);
+        };
+
+        function endA() {
+          svg.classList.remove("pa");
+          for (const layer of routeLayers) layer.removeAttribute("mask");
+          maskRoute.style.strokeDasharray = "1000 1000";
+          for (const m of marks) m.classList.remove("drop");
+          sfx.stopSea();
+          phase = "T";
+        }
+
+        function frame(now) {
+          const e = now - t0;
+          if (phase === "A") {
+            const a = clamp(e / durA, 0, 1);
+            const f = easeA(a) * fractions[fractions.length - 1];
+            maskRoute.style.strokeDasharray = `${(f * 1000).toFixed(1)} 1000`;
+            for (let k = 0; k < marks.length; k++) {
+              if (fractions[k] <= f + 1e-6 && !dropped.has(k)) { dropped.add(k); marks[k].classList.add("drop"); flash(k); sfx.chime(k); }
+            }
+            if (now - lastTick > 85) { lastTick = now; sfx.tick(); }
+            const p = pointAt(f);
+            if (!camInit) { camX = p.x; camY = p.y; camInit = true; }
+            camX += (p.x - camX) * 0.1; camY += (p.y - camY) * 0.1;
+            setCamera(camX, camY, zA);
+            if (a >= 1) endA();
+          } else if (phase === "T") {
+            const q = smooth(0, 1, (e - durA) / durT);
+            const s0 = pointAt(fFrom);
+            setCamera(lerp(camX, s0.x, q), lerp(camY, s0.y, q), lerp(zA, zReal, q));
+            if (e >= durA + durT) { phase = "B"; lastStep = now; }
+          } else {
+            const raw = clamp((e - durA - durT) / durB, 0, 1);
+            if (mark.style.display === "none") mark.style.display = "";
+            let acc = easeB(raw) * sum, i = 0;
+            while (i < weights.length - 1 && acc > weights[i]) { acc -= weights[i]; i++; }
+            const f = stops[i] + (stops[i + 1] - stops[i]) * clamp(acc / weights[i], 0, 1);
+            const p = pointAt(f);
+            const cit = Math.round(citationsAt(f));
+            const sea = onSea(cit);
+            if (sea !== lastSea) {
+              lastSea = sea;
+              pin.style.display = sea ? "none" : ""; ship.style.display = sea ? "" : "none";
+              note.setAttribute("y", sea ? -54 : -30);
+              if (sea) sfx.startSea(); else sfx.stopSea();
+            }
+            mark.setAttribute("transform", `translate(${f1(p.x)} ${f1(p.y)})`);
+            if (sea) {
+              const dir = p.tx < 0 ? -1 : 1;
+              const tilt = clamp(Math.atan2(p.ty * dir, Math.abs(p.tx)) * 180 / Math.PI, -14, 14);
+              ship.setAttribute("transform", `translate(0 3) rotate(${f1(tilt * dir)}) scale(${0.78 * dir} 0.78)`);
+            } else if (now - lastStep > 230) { lastStep = now; sfx.step(); }
+            if (cit !== shownCount) { shownCount = cit; note.textContent = t(cit === 1 ? "jr.now_note_one" : "jr.now_note", { n: number(cit) }); }
+            maskInk.style.strokeDasharray = `${(f * 1000).toFixed(1)} 1000`;
+            for (let k = 0; k < marks.length; k++) {
+              if (fractions[k] <= f + 1e-6 && !marks[k].classList.contains("shown") && marks[k].classList.contains("done")) { marks[k].classList.add("shown"); sfx.chime(k); }
+            }
+            if (goalF >= 0 && !goalSounded && f >= goalF) { goalSounded = true; sfx.flap(); }
+            const zc = zReal + (zEnd - zReal) * smooth(0.08, 0.95, raw);
+            const w = smooth(0.7, 1, raw);
+            const target = viewCenter || { x: p.x, y: p.y };
+            setCamera(p.x + (target.x - p.x) * w, p.y + (target.y - p.y) * w, zc);
+            if (raw >= 1) { finish(); return; }
+          }
+          if (!alive()) { finish(); return; }
+          raf = requestAnimationFrame(frame);
+        }
+
+        function finish() {
+          if (done) return;
+          done = true;
+          cancelAnimationFrame(raf);
+          intro = null;
+          skipLink.hidden = true;
+          canvas.style.transform = "";
+          canvas.classList.remove("camera");
+          scroller.style.overflow = "";
+          mark.remove();
+          svg.classList.remove("pa");
+          for (const layer of routeLayers) layer.removeAttribute("mask");
+          for (const m of marks) m.classList.remove("drop");
+          for (const f of dyn.querySelectorAll(".flash")) f.remove();
+          maskInk.style.strokeDasharray = `${(fTo * 1000).toFixed(1)} 1000`;
+          zoom = zEnd;
+          applyScale();
+          svg.classList.remove("intro");
+          draw(null);
+          center();
+          svg.classList.add("landing");
+          setTimeout(() => svg.classList.remove("landing"), 700);
+          sfx.stopSea();
+          sfx.release();
+          resolve();
+        }
+        intro = { finish };
+        skipLink.hidden = false;
+        raf = requestAnimationFrame(frame);
+      });
+    }
+    skipLink.addEventListener("click", finishIntro);
+    $("#jrReplay").addEventListener("click", () => {
+      if (!svg || !model || model.total === null || !isOpen()) return;
+      finishIntro();
+      sfx.prime();
+      introDone = false;
+      drawn = false;
+      hideCard();
+      setLog(false, false);
+      busy = null;
+      userZoomed = false;
+      play();
+    });
+    document.addEventListener("keydown", (event) => { if (intro && (event.key === "Escape" || event.key === " " || event.key === "Enter")) { event.preventDefault(); finishIntro(); } });
+    scroller.addEventListener("pointerdown", () => { if (intro) finishIntro(); }, true);
+    scroller.addEventListener("wheel", (event) => { if (intro) { event.preventDefault(); event.stopImmediatePropagation(); finishIntro(); } }, { capture: true, passive: false });
+
     async function play() {
       if (busy || !model || !isOpen()) return;
       const run = {};
@@ -772,16 +1145,30 @@
           return;
         }
         const fresh = pending();
-        let from = 0;
-        if (fresh.length && drawn) {
-          const lastSeen = model.unlocks.filter((u) => u.seen || seenNow.has(u.threshold)).map((u) => u.threshold).filter((n) => n <= (model.total ?? 0));
-          from = lastSeen.length ? fractionAt(Math.max(...lastSeen)) * 1000 : 0;
+        const to = model.total ? fractionAt(model.total) : 0;
+        let played = false;
+        if (!reduced.matches && to > 0 && (!introDone || fresh.length)) {
+          let fFrom = 0;
+          if (introDone) {
+            const lastSeen = model.unlocks.filter((u) => u.seen || seenNow.has(u.threshold)).map((u) => u.threshold).filter((n) => n <= (model.total ?? 0));
+            fFrom = lastSeen.length ? fractionAt(Math.max(...lastSeen)) : 0;
+          }
+          draw(null);
+          played = true;
+          await runIntro(fFrom, to, () => busy === run && isOpen(), !introDone);
+        } else {
+          draw(null);
+          if (marker && !userZoomed) { measure(); zoom = zoomNear; applyScale(); center(); }
         }
-        draw(drawn && !fresh.length ? null : from);
+        if (!introDone && played) {
+          introDone = true;
+          // the full animation plays only once ever (per profile): remember it in the database
+          invoke("mark_journey_intro_seen", { profileId: model.profile_id }).then(() => { model.intro_seen = true; }, () => {});
+        }
+        introDone = true;
         drawn = true;
-        if (marker && !userZoomed) { measure(); zoom = zoomNear; applyScale(); center(); }
         if (fresh.length) {
-          const waitMs = reduced.matches ? 0 : 2800;
+          const waitMs = reduced.matches ? 0 : 700;
           await new Promise((resolve) => setTimeout(resolve, waitMs));
           if (busy !== run || !await visible()) return;
           const thresholds = fresh.map((u) => u.threshold);
@@ -805,6 +1192,7 @@
     }
 
     function leave() {
+      sfx.release();
       busy = null;
       drawn = false;
     }
@@ -822,6 +1210,7 @@
         const result = await invoke("get_journey");
         if (id !== request || key !== scope()) return;
         model = result;
+        if (model.intro_seen) introDone = true;
         render();
         if (isOpen() && animate) play();
         else if (isOpen() && svg) draw(null);
@@ -831,6 +1220,7 @@
     }
 
     async function open() {
+      if (!introDone || pending().length) sfx.prime(); // inside the click that opened the page (autoplay rules)
       drawn = false;
       busy = null;
       render();

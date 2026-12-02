@@ -462,6 +462,8 @@ pub struct JourneyState {
     pub last_year_gain: Option<i64>,
     /// The goal of the year (citations to gain), if one is set.
     pub goal_target: Option<i64>,
+    /// The full opening animation of the Journey page has been played once for this profile.
+    pub intro_seen: bool,
 }
 
 fn yearly_count(yearly: &[(i32, i64)], year: i32) -> Option<i64> {
@@ -562,7 +564,22 @@ pub fn journey_state(conn: &Connection, profile_id: &str, today: chrono::NaiveDa
         year_gain,
         last_year_gain: if latest.is_some() { last_year_gain(&tx, today)? } else { None },
         goal_target: goal,
+        intro_seen: journey_intro_seen(&tx, profile_id)?,
     })
+}
+
+fn intro_key(profile_id: &str) -> String {
+    format!("journey_intro_seen:{profile_id}")
+}
+
+/// Whether the full opening animation was played once for this profile (kept in `app_state`, so a
+/// profile change, which clears the database, plays it again).
+pub fn journey_intro_seen(conn: &Connection, profile_id: &str) -> Result<bool> {
+    Ok(get_state(conn, &intro_key(profile_id))?.is_some())
+}
+
+pub fn set_journey_intro_seen(conn: &Connection, profile_id: &str) -> Result<()> {
+    set_state(conn, &intro_key(profile_id), "1")
 }
 
 pub fn mark_journey_seen(conn: &Connection, profile_id: &str, thresholds: &[i64]) -> Result<()> {
@@ -2581,6 +2598,21 @@ mod tests {
         assert_eq!(state.unlocks[0].threshold, 1);
         assert!(!state.unlocks[0].seen);
         assert_eq!(unread_events(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn journey_intro_flag_is_stored_per_profile_and_cleared_with_the_data() {
+        let mut conn = mem();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        insert_snapshot(&mut conn, "P", t("2026-11-29T08:00:00Z"), &profile(vec![art("a", "A", 3)], 1)).unwrap();
+        assert!(!journey_state(&conn, "P", today).unwrap().intro_seen);
+        set_journey_intro_seen(&conn, "P").unwrap();
+        assert!(journey_state(&conn, "P", today).unwrap().intro_seen);
+        assert!(!journey_state(&conn, "other", today).unwrap().intro_seen, "another profile plays it itself");
+        set_journey_intro_seen(&conn, "P").unwrap();
+        assert!(journey_intro_seen(&conn, "P").unwrap(), "setting it twice is harmless");
+        clear_all(&mut conn).unwrap();
+        assert!(!journey_intro_seen(&conn, "P").unwrap(), "a profile change clears it");
     }
 
     #[test]

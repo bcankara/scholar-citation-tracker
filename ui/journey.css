@@ -98,24 +98,25 @@
 #jr-svg .lab { font-style: italic; font-size: calc(var(--fs) * 1px); fill: var(--text); fill-opacity: calc(var(--po) + .1); }
 #jr-svg .ttl { font-style: italic; font-size: 38px; fill: var(--text); fill-opacity: .8; letter-spacing: 1.5px; }
 #jr-svg .wc { stroke-width: calc(1.4px * var(--sb)); stroke-opacity: calc(var(--po) + .1); }
-#jr-svg .wc.done { stroke: var(--accent); stroke-opacity: 1; stroke-width: calc(1.8px * var(--sb)); }
+#jr-svg .wc.done { stroke: var(--accent); stroke-opacity: .8; stroke-width: calc(1.4px * var(--sb)); }
 #jr-svg .wc.fut { stroke-width: calc(.8px * var(--sb)); }
-#jr-svg .wn { font-style: italic; font-weight: 700; font-size: calc(15.5px * var(--tb)); fill: var(--text); fill-opacity: 1; paint-order: stroke; stroke: var(--surf); stroke-width: calc(5px * var(--tb)); stroke-linejoin: round; stroke-opacity: .92; }
-#jr-svg .wn.dn { fill: var(--accent); fill-opacity: 1; }
+#jr-svg .wn { font-style: italic; font-weight: 700; font-size: calc(15.5px * var(--tb)); fill: var(--text); fill-opacity: 1; paint-order: stroke; stroke: var(--surf); stroke-width: calc(5.5px * var(--tb)); stroke-linejoin: round; stroke-opacity: .96; }
+#jr-svg .wn.dn { fill: var(--accent); fill-opacity: .8; font-size: calc(13.5px * var(--tb)); font-weight: 600; }
 #jr-svg .wn.keep { font-size: calc(15.5px * var(--tbw, 1)); stroke-width: calc(5px * var(--tbw, 1)); }
-#jr-svg .wn.nx { font-size: calc(20px * var(--tbw, 1)); font-weight: 700; fill: var(--accent); fill-opacity: 1; }
-#jr-svg .nxt { fill: none; stroke: var(--accent); stroke-width: calc(1.8px * var(--sb)); stroke-linecap: round; }
-#jr-svg .nxt.thin { stroke-width: calc(.9px * var(--sb)); }
-#jr-svg .nxt-d { fill: var(--accent); }
+#jr-svg .wn.nx { font-size: calc(14px * var(--tbw, 1)); font-weight: 600; fill: var(--text); fill-opacity: .92; }
+.journey.far #jr-svg .nx-long, .journey:not(.far) #jr-svg .nx-short { display: none; }
+#jr-svg .nxt { fill: none; stroke: var(--text); stroke-opacity: .85; stroke-width: calc(1.5px * var(--sb)); stroke-linecap: round; stroke-dasharray: 3 2.6; }
+#jr-svg .nxt.thin { stroke-width: calc(.9px * var(--sb)); stroke-dasharray: none; }
+#jr-svg .nxt-d { fill: var(--text); }
 #jr-svg .hit { fill: transparent; stroke: none; }
-#jr-svg .pulse { fill: var(--accent); fill-opacity: .16; stroke: var(--accent); stroke-opacity: .5; stroke-width: 1px; transform-box: fill-box; transform-origin: center; animation: jr-pulse 2.6s ease-out infinite; pointer-events: none; }
+#jr-svg .pulse { fill: var(--text); fill-opacity: .07; stroke: var(--text); stroke-opacity: .4; stroke-width: 1px; transform-box: fill-box; transform-origin: center; animation: jr-pulse 2.6s ease-out infinite; pointer-events: none; }
 #jr-svg .pin { fill: var(--accent); stroke: var(--accent); stroke-width: 1px; }
 #jr-svg .pin-d { fill: var(--surf); }
 #jr-svg .ship-hull { fill: var(--surf); stroke: var(--accent); stroke-width: 2.4px; stroke-linejoin: round; }
 #jr-svg .ship-sail { fill: var(--accent); fill-opacity: .22; stroke: var(--accent); stroke-width: 2.2px; stroke-linejoin: round; stroke-linecap: round; }
 #jr-svg .ship-flag { fill: var(--accent); stroke: var(--accent); stroke-width: 1.6px; }
-#jr-svg .note { font-style: italic; font-size: calc(16px * var(--tb)); fill: var(--accent); font-weight: 600; paint-order: stroke; stroke: var(--surf); stroke-width: 4px; }
-#jr-svg .fl-t { font-style: italic; font-weight: 600; font-size: 14px; fill: var(--text); fill-opacity: 1; paint-order: stroke; stroke: var(--surf); stroke-width: 4px; stroke-linejoin: round; }
+#jr-svg .note { font-style: italic; font-size: calc(17px * var(--tb)); fill: var(--accent); font-weight: 700; paint-order: stroke; stroke: var(--surf); stroke-width: 6px; stroke-opacity: .96; stroke-linejoin: round; }
+#jr-svg .fl-t { font-style: italic; font-weight: 600; font-size: 14px; fill: var(--text); fill-opacity: 1; paint-order: stroke; stroke: var(--surf); stroke-width: 5.5px; stroke-opacity: .96; stroke-linejoin: round; }
 #jr-svg .pole { stroke-opacity: .9; stroke-width: calc(1.6px * var(--sb)); }
 #jr-svg .flag { stroke: var(--text); stroke-opacity: .8; stroke-width: calc(1px * var(--sb)); stroke-linejoin: round; fill-opacity: .6; }
 #jr-svg .flag { fill: var(--accent); fill-opacity: .85; }
@@ -136,3 +137,52 @@
 /* the whole map in view: only the large names and the main numbers stay */
 .journey.far #jr-svg .wn.keep { transform: translateY(calc((var(--tbw, 1) - 1) * -9px)); }
 .journey.far #jr-svg .cap.sm, .journey.far #jr-svg .wn:not(.keep), .journey.far #jr-svg .fl-t { display: none; }
+
+/* the opening animation: the pin travels the route; marks appear as it passes them */
+#jr-svg.intro .cur, #jr-svg.intro .pens { display: none; }
+#jr-svg.intro .wm.done:not(.shown) { opacity: 0; }
+#jr-svg .wm.shown { animation: jr-popin .6s ease-out; }
+@keyframes jr-popin { 0% { opacity: 0; transform: scale(1.7); } 55% { opacity: 1; } 100% { opacity: 1; transform: scale(1); } }
+#jr-svg .wm { transform-box: fill-box; transform-origin: center; }
+#jr-svg.landing .cur, #jr-svg.landing .pens { animation: jr-in .5s both; }
+.journey-canvas.camera { transform-origin: 0 0; will-change: transform; }
+.ink-link { position: absolute; right: 14px; bottom: 6px; z-index: 6; border: 0; background: transparent; cursor: pointer; padding: 2px 10px; color: var(--text); font: italic 600 15px/22px Georgia, "Palatino Linotype", Cambria, serif; border-bottom: 1px dashed color-mix(in srgb, var(--text) 60%, transparent); }
+.ink-link:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.ink-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ambient motion: a few elements, CSS only, outside the filtered group; paused when the page is hidden */
+@media (prefers-reduced-motion: no-preference) {
+  #jr-svg .amb-ship { transform-box: fill-box; transform-origin: 50% 100%; animation: jr-bob calc(4.2s + var(--i) * .7s) ease-in-out infinite alternate; }
+  #jr-svg .amb-wave { animation: jr-drift calc(7s + var(--i) * .13s) ease-in-out infinite alternate; }
+  #jr-svg .amb-bird { animation: jr-glide calc(46s + var(--i) * 5s) linear infinite; animation-delay: calc(var(--i) * -9s); --dx: 520px; --dy: -70px; }
+  #jr-svg .amb-smoke { transform-box: fill-box; transform-origin: 50% 100%; animation: jr-smoke 5.2s ease-out infinite; animation-delay: calc(var(--i) * -1.7s); }
+  #jr-svg .amb-beam { transform-box: fill-box; transform-origin: 50% 50%; animation: jr-sweep calc(9s + var(--i) * .8s) linear infinite; }
+  #jr-svg .wm.next .nxt { transform-box: fill-box; transform-origin: center; animation: jr-breathe 2.6s ease-in-out infinite alternate; }
+  #jr-svg .pen .flag { transform-box: fill-box; transform-origin: var(--ox, 0%) 50%; animation: jr-flutter 2.4s ease-in-out infinite alternate; }
+  .journey.paused #jr-svg * { animation-play-state: paused !important; }
+}
+@keyframes jr-bob { from { transform: translateY(-1.6px) rotate(-1.6deg); } to { transform: translateY(1.6px) rotate(1.6deg); } }
+@keyframes jr-drift { from { transform: translateX(-6px); opacity: .35; } to { transform: translateX(6px); opacity: .9; } }
+@keyframes jr-glide { from { transform: translate(0, 0); } to { transform: translate(var(--dx), var(--dy)); } }
+@keyframes jr-smoke { 0% { transform: translateY(0) scale(.85); opacity: 0; } 20% { opacity: .55; } 100% { transform: translateY(-16px) scale(1.2); opacity: 0; } }
+@keyframes jr-sweep { from { transform: rotate(0deg); } to { transform: rotate(180deg); } }
+@keyframes jr-breathe { from { transform: scale(1); } to { transform: scale(1.14); } }
+@keyframes jr-flutter { from { transform: skewY(-3deg) scaleX(.97); } to { transform: skewY(3deg) scaleX(1.03); } }
+@media (prefers-reduced-motion: reduce) { #jr-svg .wm.shown { animation: none; } #jr-svg.landing .cur, #jr-svg.landing .pens { animation: none; } }
+
+/* intro phase A: the whole route draws itself, the waypoints drop in */
+#jr-svg.intro.pa .wm:not(.drop) { opacity: 0; }
+#jr-svg.intro:not(.pa) .wm.done:not(.shown) { opacity: 0; }
+#jr-svg.intro.pa .pulse { display: none; }
+#jr-svg .wm.drop { animation: jr-drop .6s ease-out; }
+@keyframes jr-drop { 0% { opacity: 0; transform: translateY(-16px); } 60% { opacity: 1; } 100% { opacity: 1; transform: translateY(0); } }
+#jr-svg .flash { fill: none; stroke: var(--accent); stroke-width: 2.2px; transform-box: fill-box; transform-origin: center; animation: jr-flash .75s ease-out forwards; pointer-events: none; }
+@keyframes jr-flash { from { transform: scale(.6); opacity: 1; } to { transform: scale(3); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #jr-svg .wm.drop, #jr-svg .flash { animation: none; } }
+.sound-btn .slash, .sound-btn[aria-pressed="true"] .slash { display: none; }
+.sound-btn[aria-pressed="false"] .slash { display: inline; }
+.sound-btn[aria-pressed="false"] .waves { display: none; }
+.sound-btn .fillish { fill: var(--text); fill-opacity: .35; }
+
+#jr-svg .leader { fill: none; stroke: var(--text); stroke-opacity: .6; stroke-width: 1px; stroke-dasharray: 2 2.4; }
+#jr-svg .nxl .wn { paint-order: stroke; stroke: var(--surf); stroke-width: calc(5.5px * var(--tbw, 1)); stroke-opacity: .96; stroke-linejoin: round; }
