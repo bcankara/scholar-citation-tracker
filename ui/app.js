@@ -470,7 +470,7 @@
     },
     onFinish: () => { maybePlayCountryUnlocks(); maybePlayMilestones(); },
     milestone: {
-      badgeHtml: (m, size) => window.Milestones.badgeHtml(m, size, { value: size >= 90, nf }),
+      badgeHtml: (m, size) => window.Milestones.badgeHtml(m, size, { pop: true }),
       getName: (m) => window.Milestones.name(m.key),
       getTierText: (m) => window.Milestones.tierText(m.key, m.tier, nf),
       getDateLine: (m) => window.Milestones.dateLine(m),

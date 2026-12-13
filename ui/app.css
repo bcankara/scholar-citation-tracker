@@ -1247,8 +1247,30 @@ button.nc-line { cursor: pointer; }
 
 /* ------------------------------------------------------------ milestones (Panel card, Milestones page, detail dialog, arrival on the unlock stage) */
 .nav-svg svg { display: block; }
-.ms-badge { display: block; flex: none; }
-.ms-badge.is-off { color: var(--text-2); }
+/* Badge: round picture (light and dark set, the theme shows one) + SVG overlay with the star plate below and the round mark above. */
+.ms-bw { --ms-c: #0067c0; --ms-off: #a0a0a0; --ms-plate: #fff; --ms-plate-line: #d6d6d6; --ms-sep: #e3e3e3; position: relative; display: block; flex: none; width: var(--bs); height: calc(var(--bs) * 1.3); }
+.ms-bw-flat { height: var(--bs); }
+.ms-c-start { --ms-c: #0067c0; } .ms-c-scholar { --ms-c: #5b4fa8; } .ms-c-reach { --ms-c: #1e7f72; } .ms-c-fields { --ms-c: #a8601f; } .ms-c-time { --ms-c: #94405a; }
+:root[data-theme="dark"] .ms-bw, :root[data-theme="dark"] .ms-stars-row { --ms-off: #6e6e6e; --ms-plate: #2b2b2b; --ms-plate-line: #4a4a4a; --ms-sep: #3d3d3d; }
+:root[data-theme="dark"] .ms-c-start { --ms-c: #60a5e8; } :root[data-theme="dark"] .ms-c-scholar { --ms-c: #a99cf0; } :root[data-theme="dark"] .ms-c-reach { --ms-c: #4fc1ae; }
+:root[data-theme="dark"] .ms-c-fields { --ms-c: #e3a15f; } :root[data-theme="dark"] .ms-c-time { --ms-c: #e58aa6; }
+.ms-img { position: absolute; left: 0; top: calc(var(--bs) * 0.04); width: var(--bs); height: var(--bs); border-radius: 50%; display: block; user-select: none; }
+.ms-bw-flat .ms-img { top: 0; }
+.ms-img-dark { display: none; }
+:root[data-theme="dark"] .ms-img-light { display: none; }
+:root[data-theme="dark"] .ms-img-dark { display: block; }
+.ms-bw.is-off .ms-img { filter: grayscale(1); opacity: 0.38; }
+.ms-ov { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.ms-plate { fill: var(--ms-plate); stroke: var(--ms-plate-line); }
+.ms-sep { stroke: var(--ms-sep); fill: none; }
+.ms-star { fill: none; stroke: var(--ms-off); }
+.ms-star.on { fill: var(--ms-c); stroke: var(--ms-c); }
+.ms-round rect { fill: var(--ms-c); }
+.ms-round text { fill: #fff; font: 700 10px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+.ms-row-l2 { display: flex; align-items: center; gap: 8px; }
+.ms-stars-row { display: block; flex: none; --ms-c: #0067c0; --ms-off: #a0a0a0; }
+.ms-pop { transform-box: fill-box; transform-origin: center; animation: msStarPop 700ms var(--ease) 500ms both; }
+@keyframes msStarPop { from { fill-opacity: 0; transform: scale(0.4) } 60% { transform: scale(1.35) } to { fill-opacity: 1; transform: scale(1) } }
 .ms-panel { margin-bottom: 12px; }
 .ms-recent { display: flex; flex-direction: column; gap: 6px; }
 .ms-row {
@@ -1282,7 +1304,7 @@ button.nc-line { cursor: pointer; }
   transition: background 150ms var(--ease);
 }
 .ms-cell-badge { display: inline-flex; margin-bottom: 6px; }
-.ms-cell .ms-badge { width: var(--ms-b); height: var(--ms-b); }
+.ms-cell .ms-bw { --bs: var(--ms-b) !important; }
 .ms-cell .ms-name { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .ms-cell .ms-date { max-width: 100%; }
 .ms-cell-off .ms-name { color: var(--text-3); font-size: 13px; }
@@ -1315,15 +1337,15 @@ button.nc-line { cursor: pointer; }
 .ms-detail .modal-actions { justify-content: center; }
 
 .c-flag-stage-box.ms-stage { border-radius: 50%; overflow: visible; }
-.ms-stage-badge { display: inline-flex; width: 96px; height: 96px; }
-.ms-stage-badge .ms-badge { width: 100%; height: 100%; }
+.ms-stage-badge { display: inline-flex; width: 96px; height: 96px; overflow: visible; }
+.ms-stage-badge .ms-bw { flex: none; }
 .ms-stage-badge.ms-fly { width: 100%; height: 100%; }
 .c-flag-stage-box.ms-stage.c-flag-sheen::after { display: none; }
 
 .nc-flag { margin-top: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .c-badge.tile-landed, .ms-row.tile-landed, .c-unlock-card, .c-flag-ring, .c-flag-stage-box.c-flag-sheen::after {
+  .c-badge.tile-landed, .ms-row.tile-landed, .ms-pop, .c-unlock-card, .c-flag-ring, .c-flag-stage-box.c-flag-sheen::after {
     animation: none !important;
   }
 }

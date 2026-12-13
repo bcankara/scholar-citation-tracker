@@ -1,7 +1,7 @@
 "use strict";
 /* Milestones: what the profile has reached (citations, h-index, how many countries cite it, ...).
    The data comes from get_milestones (src-tauri/src/milestones.rs); this file only turns it into text and
-   markup: names, tier texts, date lines, the badges (ui/badges.js), the cells of the Milestones page, the rows
+   markup: names, tier texts, date lines, the badges (pictures in ui/badges/, stars drawn here), the cells of the Milestones page, the rows
    of the Panel card, the detail dialog, the criteria list and the place a milestone points to. Nothing here
    counts or compares anything. */
 (() => {
@@ -85,35 +85,61 @@
   // ---------------------------------------------------------------- badges
   /** How many tiers of the milestone were reached (0 = none). */
   const reachedOf = (it) => (it ? Math.max(0, it.tiers.indexOf(it.tier) + 1) : 0);
-  /** The short value in the middle of a badge: only for milestones with several tiers. */
-  function badgeValue(it, nf) {
-    if (!it || it.tiers.length < 2) return "";
-    const n = nf ? nf.format(it.tier) : String(it.tier);
-    return it.key === "h_index" ? `h ${n}` : it.key === "i10_index" ? `i10 ${n}` : n;
+  /** Star outline on a unit circle (outer radius 1). */
+  const STAR = (() => {
+    const p = [];
+    for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.46 : 1, a = -Math.PI / 2 + i * Math.PI / 5; p.push((r * Math.cos(a)).toFixed(3) + " " + (r * Math.sin(a)).toFixed(3)); }
+    return "M" + p.join("L") + "Z";
+  })();
+  const starPath = (x, y, s, cls) => `<path class="${cls}" d="${STAR}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s})" stroke-width="${(1.3 / s).toFixed(3)}" stroke-linejoin="round"/>`;
+  const ROUND = ["I", "II", "III"];
+
+  /** The stars of a milestone: how many slots (1 for single-tier milestones, 3 otherwise: Citations has 9 tiers
+   *  shown as 3 stars over 3 rounds), how many are filled and the round (0 = no round mark). */
+  function starsOf(d, reached) {
+    if (d.tiers.length < 2) return { n: 1, on: reached ? 1 : 0, round: 0 };
+    if (d.tiers.length <= 3) return { n: 3, on: reached, round: 0 };
+    const round = reached ? Math.min(2, Math.floor((reached - 1) / 3)) : 0;
+    return { n: 3, on: reached ? reached - round * 3 : 0, round: reached ? round + 1 : 0 };
   }
-  /** The year along the lower ring: the year of the evidence or of the day it was seen; nothing for what was there before tracking. */
-  function badgeYear(it) {
-    if (!it || (it.source !== "openalex" && it.before_tracking)) return "";
-    const p = parts(it.source === "openalex" ? it.evidence_date : it.observed_at);
-    return p ? String(p.y) : "";
+
+  /** Stars as a small flat row (Panel card), 12 px high. */
+  function starsRowHtml(it) {
+    const d = def(it.key), st = starsOf(d, reachedOf(it));
+    let g = "";
+    for (let i = 0; i < st.n; i++) g += starPath(7 + i * 14, 7, 6, i < st.on ? "ms-star on" : "ms-star");
+    return `<svg class="ms-stars-row ms-c-${d.cat}" viewBox="0 0 ${st.n * 14} 14" width="${st.n * 14}" height="14" aria-hidden="true" focusable="false">${g}</svg>`;
   }
-  /** The seal of an earned milestone (`it`) or the outline of one not reached yet (`o.key`). This is the only place that asks
-   *  window.MilestoneBadge for a picture, and every caller takes the returned markup as it is: the artwork behind it can be
-   *  replaced (an <img>, tier slices and value as a separate overlay) without touching the pages. */
+
+  /** The badge: the generated picture of the milestone (a light and a dark one, the theme picks) and, when
+   *  `o.plate` is on, the plate with its stars below it and the round mark of Citations above it. Not reached: the
+   *  same picture, grey and faded, with empty stars. The picture is round (CSS), the rest is SVG in the same box. */
   function badgeHtml(it, size, o = {}) {
     const d = def(it ? it.key : o.key);
-    if (!d || !window.MilestoneBadge) return "";
-    return window.MilestoneBadge.badge({
-      key: d.key, cat: d.cat, tiers: d.tiers, reached: reachedOf(it),
-      value: o.value ? esc(badgeValue(it, o.nf)) : "", year: o.year === false ? "" : esc(badgeYear(it)), size,
-    });
+    if (!d) return "";
+    const reached = reachedOf(it);
+    const plate = o.plate ?? size >= 90;
+    const src = (theme) => `badges/${theme}/${d.key}.png`;
+    const imgs = `<img class="ms-img ms-img-light" src="${src("light")}" alt="" draggable="false"><img class="ms-img ms-img-dark" src="${src("dark")}" alt="" draggable="false">`;
+    if (!plate) return `<span class="ms-bw ms-bw-flat${reached ? "" : " is-off"}" style="--bs:${size}px">${imgs}</span>`;
+    const st = starsOf(d, reached);
+    const cw = 18, w = st.n * cw + 8, x0 = 62 - w / 2, y0 = 106, h = 20;
+    let g = `<rect class="ms-plate" x="${x0}" y="${y0}" width="${w}" height="${h}" rx="10"/>`;
+    for (let i = 1; i < st.n; i++) g += `<path class="ms-sep" d="M${x0 + 4 + i * cw} ${y0 + 5}v${h - 10}"/>`;
+    for (let i = 0; i < st.n; i++) {
+      const fresh = o.pop && i === st.on - 1;
+      g += starPath(x0 + 4 + cw * (i + 0.5), y0 + h / 2 + 0.6, 6, "ms-star" + (i < st.on ? " on" : "") + (fresh ? " ms-pop" : ""));
+    }
+    if (st.round) g += `<g class="ms-round"><rect x="49" y="-3" width="26" height="15" rx="7.5"/><text x="62" y="8" text-anchor="middle">${ROUND[st.round - 1]}</text></g>`;
+    const title = st.round ? ` title="${esc(t("ms.round", { n: st.round }))}"` : "";
+    return `<span class="ms-bw ms-c-${d.cat}${reached ? "" : " is-off"}" style="--bs:${size}px"${title}>${imgs}<svg class="ms-ov" viewBox="12 -4 100 130" aria-hidden="true" focusable="false">${g}</svg></span>`;
   }
 
   // ---------------------------------------------------------------- markup
   /** One cell of the Milestones page: the seal, the name, the tier and where the date comes from. */
   function cellHtml(it, nf) {
     return `<button type="button" class="ms-cell" data-ms-open="${esc(it.key)}" aria-label="${esc(name(it.key) + ", " + tierText(it.key, it.tier, nf))}">
-      <span class="ms-cell-badge">${badgeHtml(it, 120, { value: true, nf })}</span>
+      <span class="ms-cell-badge">${badgeHtml(it, 120)}</span>
       <span class="ms-name body-strong">${esc(name(it.key))}</span>
       <span class="ms-tier">${esc(tierText(it.key, it.tier, nf))}</span>
       <span class="ms-date caption secondary">${esc(dateLine(it))}</span>
@@ -131,8 +157,8 @@
   /** One row of the Panel card. */
   function rowHtml(it, nf) {
     return `<button type="button" class="ms-row" data-ms="${esc(it.key)}" data-ms-id="${esc(it.key)}" title="${esc(t("ms.go_title"))}">
-      <span class="ms-row-badge">${badgeHtml(it, 44, { year: false })}</span>
-      <span class="ms-row-tx"><span class="ms-name body-strong">${esc(name(it.key))}</span><span class="ms-tier">${esc(tierText(it.key, it.tier, nf))}</span></span>
+      <span class="ms-row-badge">${badgeHtml(it, 44)}</span>
+      <span class="ms-row-tx"><span class="ms-name body-strong">${esc(name(it.key))}</span><span class="ms-row-l2"><span class="ms-tier">${esc(tierText(it.key, it.tier, nf))}</span>${starsRowHtml(it)}</span></span>
       <span class="ms-date caption secondary">${esc(dateLine(it))}</span>
     </button>`;
   }
@@ -182,7 +208,7 @@
       return `<li class="${on ? "on" : "off"}"><span class="ms-dt-mark" aria-hidden="true">${on ? "&#10003;" : ""}</span><span class="ms-dt-text">${esc(tierText(key, x, nf))}</span><span class="ms-dt-state caption secondary">${esc(t(on ? "ms.d_reached" : "ms.d_not_reached"))}</span></li>`;
     }).join("");
     return `<button type="button" class="btn btn-icon ms-d-close" id="msDClose" aria-label="${esc(t("ms.d_close"))}"><span class="icon">&#xE711;</span></button>
-      <div class="ms-d-badge">${badgeHtml(it, 180, { key, value: true, nf })}</div>
+      <div class="ms-d-badge">${badgeHtml(it, 180, { key })}</div>
       <h2 class="subtitle ms-d-name" id="msDName">${esc(name(key))}</h2>
       ${it ? `<div class="ms-d-tier body-strong">${esc(tierText(key, it.tier, nf))}</div><div class="caption secondary">${esc(dateLine(it))}</div>` : ""}
       <div class="caption secondary ms-d-src">${esc(note)}</div>
@@ -213,5 +239,5 @@
     return [...by.values()].sort((a, b) => String(a.observed_at || "").localeCompare(String(b.observed_at || "")) || (order.get(a.key) ?? 99) - (order.get(b.key) ?? 99));
   }
 
-  window.Milestones = { CATALOG, CATEGORIES, name, catName, tierText, dateLine, target, badgeHtml, cellHtml, rowHtml, grouped, latest, notYet, pageHtml, detailHtml, criteriaHtml, playGroups, monthYear };
+  window.Milestones = { CATALOG, CATEGORIES, name, catName, tierText, dateLine, target, badgeHtml, cellHtml, rowHtml, grouped, latest, notYet, pageHtml, detailHtml, criteriaHtml, playGroups, monthYear, starsOf };
 })();
