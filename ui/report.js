@@ -151,6 +151,8 @@
     const pc = () => Charts.ctx({ print: true });
     const capP = (text) => `<p class="small muted cap">${esc(text)}</p>`;
     const none = `<div class="chart-empty">${esc(t("doc.ci_none"))}</div>`;
+    // The sections are built without self-citations (the self-citation section still shows the split).
+    const exclNote = `<p class="small muted">${esc(t("doc.ci_excl_self"))}</p>`;
     let k = 0;
     const cbox = (height, title, build) => {
       const id = "cit" + k++;
@@ -160,7 +162,7 @@
     const parts = [];
     if (cc.countries && cc.institutions) {
       const cr = cc.countries, ir = cc.institutions;
-      let h = `<h2>${esc(t("doc.ci_geo"))}</h2>`;
+      let h = `<h2>${esc(t("doc.ci_geo"))}</h2>${exclNote}`;
       if (!cr.items.length && !ir.items.length) h += none;
       else {
         if (cr.items.length) {
@@ -178,7 +180,7 @@
     }
     if (cc.ojp) {
       const o = cc.ojp;
-      let h = `<h2>${esc(t("doc.ci_ojp"))}</h2>`;
+      let h = `<h2>${esc(t("doc.ci_ojp"))}</h2>${exclNote}`;
       if (!o.ranked) h += none;
       else {
         const rows = o.venues.map((x) => `<tr><td>${esc(x.name)}</td><td class="ojpc">${CI.ojp.badge(x) || "—"}</td><td class="num"><b>${nf.format(x.n)}</b></td></tr>`).join("");
@@ -190,7 +192,7 @@
     }
     if (cc.fields) {
       const f = cc.fields;
-      let h = `<h2>${esc(t("doc.ci_fields"))}</h2>`;
+      let h = `<h2>${esc(t("doc.ci_fields"))}</h2>${exclNote}`;
       if (!f.domains.length) h += none;
       else {
         const tm = CI.treemapSvg(f.domains, CHART_W, 300, pc());
@@ -231,7 +233,7 @@
     citing = `<section>
       <h2>${esc(t("doc.citing"))}</h2>
       ${d.citing_total
-        ? `<p class="small muted">${esc(t("doc.citing_intro", { n: nf.format(d.citing_total) }))}${d.citing.length > MAX_CITING ? " " + esc(t("doc.truncated", { n: nf.format(MAX_CITING) })) : ""}</p>
+        ? `<p class="small muted">${esc(t("doc.citing_intro", { n: nf.format(d.citing_total) }))}${d.citing_self ? " " + esc(t("doc.citing_self", { n: nf.format(d.citing_self) })) : ""}${d.citing.length > MAX_CITING ? " " + esc(t("doc.truncated", { n: nf.format(MAX_CITING) })) : ""}</p>
            <table class="citing"><thead><tr><th>${esc(t("doc.col_date"))}</th><th>${esc(t("doc.col_ctitle"))}</th><th>${esc(t("doc.col_venue"))}</th><th class="col-ojp">${esc(t("doc.col_ojp"))}</th><th>${esc(t("doc.col_article"))}</th></tr></thead><tbody>${crow}</tbody></table>`
         : `<div class="chart-empty">${esc(t("doc.citing_none"))}</div>`}
     </section>`;

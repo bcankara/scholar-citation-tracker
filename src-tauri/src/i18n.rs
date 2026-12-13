@@ -71,6 +71,11 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ),
     // scheduler / fetch log
     ("log.ok", "Toplam atıf: {0}, {1} makale", "Total citations: {0}, {1} articles"),
+    (
+        "log.limit_note",
+        "İlk 2.000 makale alındı; profilde daha fazlası olabilir.",
+        "The first 2,000 articles were fetched; the profile may have more.",
+    ),
     ("log.store_crashed", "Kayıt hatası: arka plan görevi çöktü", "Storage error: background task crashed"),
     ("log.store_failed", "Kayıt hatası: {0}", "Storage error: {0}"),
     // fetch errors
@@ -123,6 +128,11 @@ pub const TABLE: &[(&str, &str, &str)] = &[
         "An update is in progress; the profile can be changed when it finishes.",
     ),
     ("save.err_dir", "Veri klasörü değiştirilemedi: {0}", "Could not change the data folder: {0}"),
+    (
+        "save.err_dir_other_profile",
+        "Seçilen klasörde başka bir Scholar profilinin verisi var. Boş bir klasör seçin ya da önce profili değiştirip kaydedin.",
+        "The selected folder holds data of another Scholar profile. Choose an empty folder, or change the profile and save first.",
+    ),
     ("save.err_clear", "Eski kayıtlar silinemedi: {0}", "Could not delete the old records: {0}"),
     (
         "save.dir_copied",

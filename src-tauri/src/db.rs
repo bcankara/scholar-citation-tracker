@@ -1965,12 +1965,27 @@ fn valid_country_code(raw: &str) -> Option<String> {
     }
 }
 
-pub fn distinct_country_codes(conn: &Connection) -> Result<std::collections::HashSet<String>> {
-    let mut st = conn.prepare("SELECT countries FROM backfill_citations WHERE countries <> ''")?;
-    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+/// Ids of the citing works that are self-citations (same classification as the Citing works tab).
+fn self_citing_ids(conn: &Connection, orcid: &str, year: i32) -> Result<std::collections::HashSet<String>> {
+    Ok(crate::citers::flags(conn, orcid, year)?
+        .into_iter()
+        .filter(|(_, (is_self, _))| *is_self)
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// Country codes of the citing works, self-citations left out (they never open a country).
+pub fn distinct_country_codes(conn: &Connection, orcid: &str, year: i32) -> Result<std::collections::HashSet<String>> {
+    let own = self_citing_ids(conn, orcid, year)?;
+    let mut st = conn.prepare("SELECT citing_id, countries FROM backfill_citations WHERE countries <> ''")?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = std::collections::HashSet::new();
     for row in rows {
-        for part in row?.split(',') {
+        let (cid, countries) = row?;
+        if own.contains(&cid) {
+            continue;
+        }
+        for part in countries.split(',') {
             if let Some(c) = valid_country_code(part) {
                 out.insert(c);
             }
@@ -2004,7 +2019,9 @@ fn parse_first_institution(institutions_json: &str, country_code: &str, venue: &
     venue.trim().to_string()
 }
 
-pub fn panel_countries(conn: &Connection, current_year: i32) -> Result<PanelCountries> {
+/// Countries of the citing works for the panel. Self-citations (by ORCID iD or author name) are
+/// left out of the counts and of the "first work" of each country.
+pub fn panel_countries(conn: &Connection, orcid: &str, current_year: i32) -> Result<PanelCountries> {
     struct WorkAgg {
         date: String,
         precision: String,
@@ -2031,8 +2048,12 @@ pub fn panel_countries(conn: &Connection, current_year: i32) -> Result<PanelCoun
             r.get::<_, String>(6)?,
         ))
     })?;
+    let own = self_citing_ids(conn, orcid, current_year)?;
     for row in rows {
         let (cid, date, prec, title, countries, institutions, venue) = row?;
+        if own.contains(&cid) {
+            continue;
+        }
         works
             .entry(cid)
             .and_modify(|w| {
@@ -2201,6 +2222,45 @@ pub fn switch_data_dir(old_dir: &Path, new_dir: &Path) -> Result<SwitchOutcome> 
     conn.execute("VACUUM INTO ?1", params![target])
         .context("could not copy database")?;
     Ok(SwitchOutcome::Copied)
+}
+
+/// What the database in a target data folder holds, judged by its snapshot profile ids.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TargetData {
+    /// No database file, no `snapshots` table, or no snapshot rows.
+    Empty,
+    /// Every snapshot belongs to the profile being switched to.
+    OnlyProfile,
+    /// At least one snapshot belongs to a different profile.
+    OtherProfile,
+}
+
+/// Reads (read-only, nothing is created or migrated) which profiles own the data in `dir`.
+pub fn target_dir_data(dir: &Path, profile_id: &str) -> Result<TargetData> {
+    let path = db_path_in(dir);
+    if !path.exists() {
+        return Ok(TargetData::Empty);
+    }
+    let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("could not open database: {}", path.display()))?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    let has_table: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='snapshots'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_table == 0 {
+        return Ok(TargetData::Empty);
+    }
+    let mut st = conn.prepare("SELECT DISTINCT profile_id FROM snapshots")?;
+    let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(if ids.is_empty() {
+        TargetData::Empty
+    } else if ids.iter().all(|i| i == profile_id) {
+        TargetData::OnlyProfile
+    } else {
+        TargetData::OtherProfile
+    })
 }
 
 // ------------------------------------------------------------------- export
@@ -2812,6 +2872,34 @@ mod tests {
     }
 
     #[test]
+    fn target_dir_data_classifies_profiles() {
+        let base = std::env::temp_dir().join(format!("scholartakip_tdd_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let none = base.join("none");
+        let blank = base.join("blank");
+        let mine = base.join("mine");
+        let other = base.join("other");
+        let mixed = base.join("mixed");
+        for d in [&none, &blank, &mine, &other, &mixed] {
+            std::fs::create_dir_all(d).expect("mk");
+        }
+        drop(open(&db_path_in(&blank)).expect("open"));
+        for (d, ids) in [(&mine, vec!["NEW"]), (&other, vec!["OLD"]), (&mixed, vec!["NEW", "OLD"])] {
+            let mut conn = open(&db_path_in(d)).expect("open");
+            for (i, id) in ids.iter().enumerate() {
+                let when = t(&format!("2026-11-0{}T10:00:00Z", i + 1));
+                insert_snapshot(&mut conn, id, when, &profile(vec![art("k1", "One", 3)], 1)).expect("ins");
+            }
+        }
+        assert_eq!(target_dir_data(&none, "NEW").expect("t"), TargetData::Empty);
+        assert_eq!(target_dir_data(&blank, "NEW").expect("t"), TargetData::Empty);
+        assert_eq!(target_dir_data(&mine, "NEW").expect("t"), TargetData::OnlyProfile);
+        assert_eq!(target_dir_data(&other, "NEW").expect("t"), TargetData::OtherProfile);
+        assert_eq!(target_dir_data(&mixed, "NEW").expect("t"), TargetData::OtherProfile);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn csv_exports_have_bom_and_rows() {
         let mut conn = mem();
         insert_snapshot(
@@ -3341,7 +3429,7 @@ mod tests {
         store_backfill_article(&mut conn, &mrec("k2", Some("openalex")), t("2026-11-28T10:00:00Z"), &[w1, w3])
             .expect("k2");
 
-        let pc = panel_countries(&conn, 2026).expect("pc");
+        let pc = panel_countries(&conn, "", 2026).expect("pc");
         let codes: Vec<&str> = pc.countries.iter().map(|c| c.code.as_str()).collect();
         assert_eq!(codes, vec!["US", "TR", "DE"]);
 
@@ -3359,27 +3447,58 @@ mod tests {
     }
 
     #[test]
+    fn panel_countries_leaves_out_self_citations() {
+        const ME: &str = "0000-0002-1825-0097";
+        let mut conn = mem();
+        // the user's own paper citing from JP; a colleague's paper citing from DE
+        let own = CitingRecord {
+            countries: "JP".into(),
+            authorships: format!(r#"[{{"n":"Ada Example","o":"{ME}","i":[]}}]"#),
+            author_orcids: ME.into(),
+            ..cite("W1", "2024-01-10", "day")
+        };
+        let both = CitingRecord {
+            countries: "JP, DE".into(),
+            authorships: format!(r#"[{{"n":"Ada Example","o":"{ME}","i":[]}}]"#),
+            author_orcids: ME.into(),
+            ..cite("W2", "2024-02-10", "day")
+        };
+        let other = CitingRecord { countries: "DE".into(), ..cite("W3", "2025-03-01", "day") };
+        store_backfill_article(&mut conn, &mrec("k1", Some("openalex")), t("2026-11-28T10:00:00Z"), &[own, both, other])
+            .expect("k1");
+        let with_me = panel_countries(&conn, ME, 2026).expect("pc");
+        let codes: Vec<&str> = with_me.countries.iter().map(|c| c.code.as_str()).collect();
+        assert_eq!(codes, vec!["DE"]);
+        // only the external work counts and gives the first date
+        assert_eq!((with_me.countries[0].count, with_me.countries[0].first_date.as_str()), (1, "2025-03-01"));
+        assert!(!distinct_country_codes(&conn, ME, 2026).expect("d").contains("JP"));
+        // without the ORCID iD (and with no profile name) nothing is known to be a self-citation
+        let anon = panel_countries(&conn, "", 2026).expect("pc");
+        assert_eq!(anon.countries.len(), 2);
+    }
+
+    #[test]
     fn panel_countries_upgrade_cascade_and_incremental_seen() {
         let mut conn = mem();
         let w1 = CitingRecord { countries: "TR,US".into(), ..cite("W1", "2024-01-10", "day") };
         store_backfill_article(&mut conn, &mrec("k1", Some("openalex")), t("2026-11-28T10:00:00Z"), &[w1]).expect("k1");
 
-        let initial = panel_countries(&conn, 2026).expect("initial");
+        let initial = panel_countries(&conn, "", 2026).expect("initial");
         assert_eq!(initial.pending, vec!["TR", "US"]);
         assert!(initial.is_initial_cascade);
 
         mark_countries_seen(&conn, &["tr".into()]).expect("mark tr");
-        let mid = panel_countries(&conn, 2026).expect("mid");
+        let mid = panel_countries(&conn, "", 2026).expect("mid");
         assert_eq!(mid.pending, vec!["US"]);
         assert!(!mid.is_initial_cascade);
 
         mark_countries_seen(&conn, &["US".into()]).expect("mark us");
-        let done = panel_countries(&conn, 2026).expect("done");
+        let done = panel_countries(&conn, "", 2026).expect("done");
         assert!(done.pending.is_empty());
 
         let w2 = CitingRecord { countries: "JP".into(), ..cite("W2", "2026-04-01", "day") };
         store_backfill_article(&mut conn, &mrec("k2", Some("openalex")), t("2026-11-28T11:00:00Z"), &[w2]).expect("k2");
-        let added = panel_countries(&conn, 2026).expect("added");
+        let added = panel_countries(&conn, "", 2026).expect("added");
         assert_eq!(added.pending, vec!["JP"]);
         assert!(!added.is_initial_cascade);
 

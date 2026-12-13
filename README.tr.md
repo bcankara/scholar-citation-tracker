@@ -14,7 +14,7 @@ Arayüz **Türkçe** ve **İngilizce** olarak sunulur. İlk açılışta dil, i�
 - Son ziyaretinizden beri neyin değiştiğini tek cümleyle söyleyen bir panel ve ilk kez atıf alınan her ülkeyi bayrak açılış efekti ve sesiyle kutlayan **Ülkeler** rozet koleksiyonu.
 - Scholar değişikliklerinin, geçmiş veriler açıksa atıf yapan yayınların kesin yayın tarihine göre takvimi ve tüm yılların ısı haritası.
 - Yıl sonu tahmin aralığı ve hedefle birlikte kesintisiz eğilim çizgisi, en hızlı yükselen makaleler, zaman içinde h ve i10.
-- Atıf yapanların ülke (dünya haritası), kurum, yayın yeri ve yayıncı, alan, yayın türü, açık erişim ve dile göre çözümlemesi; kimlerin atıf yaptığı (öz, ortak yazar, dış) ve etkili atıflar.
+- Atıf yapanların ülke (dünya haritası), kurum, yayın yeri ve yayıncı, alan, yayın türü, açık erişim ve dile göre çözümlemesi; kimlerin atıf yaptığı (öz, ortak yazar, dış) ve en çok atıf alan atıf yapanlar.
 - Dergisi bilinen her atıf yapan yayının yanında 0-100 arası bir **OJP** dergi puanı (sıralanabilir; Analiz ve dışa aktarımlarda da yer alır), onu açıklayan bir Yardım sayfası ve bir Lisanslar ve emeği geçenler sayfası.
 - Sakin **Kilometre taşları**: atıf, h ve i10, ülke, kıta, kurum, alan, yayın türü ve zaman ölçülerinde 18 işaret; Panel kartında ve Analiz sekmesinde, her biri kanıtının tarihi ve kaynağıyla.
 - Atıf yapan yayınların süzülebilir listesi (başlık DOI/OpenAlex kaydına bağlanır); her makale ve her Scholar değişikliğinden o makalenin Scholar'daki atıf listesine bağlantı.
@@ -106,11 +106,11 @@ Atıf yapan yayınların türü, açık erişim durumu ve dili.
 
 <img src="docs/images/tr-citers-who.png" alt="Öz, ortak yazar ve dış atıfları ayıran, sık atıf yapan yazarları gösteren kart" width="100%">
 
-#### Etkili atıflar
+#### En çok atıf alan atıf yapanlar
 
-Etkili atıf yapan yayınların tablosu.
+En çok atıf alan atıf yapan yayınların tablosu.
 
-<img src="docs/images/tr-citers-influential.png" alt="Etkili atıflar tablosu" width="100%">
+<img src="docs/images/tr-citers-influential.png" alt="En çok atıf alan atıf yapanlar tablosu" width="100%">
 
 ### Atıf yapanlar listesi
 
@@ -252,7 +252,7 @@ Her Scholar satırında ve Makaleler sekmesindeki her makalede **Scholar'da gör
 
 ### Atıf yapanlar sekmesi (Analiz)
 
-Analiz'in son sekmesi **Atıf yapanlar** "bana kim atıf yapıyor?" sorusunu kategori kategori, her biri kendi kartında yanıtlar: ülkeler (dünya haritası, ilk 10, yıllara göre ülke sayısı, ilk kez atıf yapan ülkeler), kurumlar (yeniler vurgulu), yayın yerleri ve yayıncılar, alanlar (treemap ve yayın x alan ısı haritası), yayın türleri (tür, açık erişim, dil), kimler (ORCID ve ad eşleşmesiyle öz atıf payı, ortak yazar ve dış atıflar, en çok atıf yapan yazarlar) ve etkili atıflar. Dönem seçici, yayın süzgeci ve "Öz atıfları hariç tut" tüm sekmeye uygulanır; her grafik verinin kaç yayında eksik olduğunu yazar. Veri, önceki OpenAlex isteklerinden gelir (ek `select` alanları); daha önce kaydedilen satırlar bir sonraki yenilemede tamamlanır. Her kartta küçük bir "listede gör" bağlantısı vardır; liste sayfasına tür, açık erişim, alan ve öz atıf süzgeçleri eklendi. PDF raporda üç isteğe bağlı bölüm (ülkeler ve kurumlar, alanlar, öz atıf), Excel sayfasında 13 yeni sütun vardır.
+Analiz'in son sekmesi **Atıf yapanlar** "bana kim atıf yapıyor?" sorusunu kategori kategori, her biri kendi kartında yanıtlar: ülkeler (dünya haritası, ilk 10, yıllara göre ülke sayısı, ilk kez atıf yapan ülkeler), kurumlar (yeniler vurgulu), yayın yerleri ve yayıncılar, alanlar (treemap ve yayın x alan ısı haritası), yayın türleri (tür, açık erişim, dil), kimler (ORCID ve ad eşleşmesiyle öz atıf payı, ortak yazar ve dış atıflar, en çok atıf yapan yazarlar) ve en çok atıf alan atıf yapanlar. Dönem seçici, yayın süzgeci ve "Öz atıfları hariç tut" tüm sekmeye uygulanır; her grafik verinin kaç yayında eksik olduğunu yazar. Veri, önceki OpenAlex isteklerinden gelir (ek `select` alanları); daha önce kaydedilen satırlar bir sonraki yenilemede tamamlanır. Her kartta küçük bir "listede gör" bağlantısı vardır; liste sayfasına tür, açık erişim, alan ve öz atıf süzgeçleri eklendi. PDF raporda üç isteğe bağlı bölüm (ülkeler ve kurumlar, alanlar, öz atıf), Excel sayfasında 13 yeni sütun vardır.
 
 Analiz > Takvim'deki yıl ısı haritası artık tüm yılları aynı anda gösterir.
 

@@ -14,7 +14,7 @@ The interface is available in **English** and **Turkish**. On first launch the l
 - A dashboard that says in one sentence what changed since your last visit, and celebrates each newly cited country with a flag reveal and chime in a **Countries** badge tray.
 - A calendar of Scholar changes and, with historical data on, of citing works by exact publication date, plus a heatmap of all years.
 - A continuous trend line with a year-end forecast range and a goal, the fastest-rising articles, and h / i10 over time.
-- A "Citing works" analysis by country (world map), institution, venue and publisher, field, publication type, open access and language, who cites you (self, co-author, external) and influential citations.
+- A "Citing works" analysis by country (world map), institution, venue and publisher, field, publication type, open access and language, who cites you (self, co-author, external) and most-cited citing works.
 - A 0-100 **OJP** journal score next to every citing work whose journal is known (sortable, in the Analysis and in the exports), a Help page that explains it, and a Licences and credits page.
 - Quiet **Milestones**: 18 markers (citations, h and i10, countries, continents, institutions, fields, work types, time) that appear in a Panel card and an Analysis tab, each with the date and source of its evidence.
 - A filterable list of the citing works (title linked to DOI/OpenAlex); each article and each Scholar change links to that article's cited-by list on Scholar.
@@ -106,11 +106,11 @@ The share of self-citations (matched by ORCID and name), co-author citations and
 
 <img src="docs/images/en-citers-who.png" alt="Card separating self, co-author and external citations, with frequent authors" width="100%">
 
-#### Influential citations
+#### Most-cited citing works
 
 A table of the influential citing works.
 
-<img src="docs/images/en-citers-influential.png" alt="Influential citations table" width="100%">
+<img src="docs/images/en-citers-influential.png" alt="Most-cited citing works table" width="100%">
 
 ### Citing works list
 

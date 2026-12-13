@@ -81,6 +81,8 @@ pub struct ReportArticle {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ReportCiting {
+    #[serde(skip)]
+    pub id: String,
     pub date: String,
     pub title: String,
     pub venue: String,
@@ -108,7 +110,10 @@ pub struct ReportData {
     pub series: Vec<(String, i64)>,
     pub yearly: Vec<(i32, i64)>,
     pub citing: Vec<ReportCiting>,
+    /// Distinct citing works in the range (one per `citing_id`, however many articles they cite).
     pub citing_total: usize,
+    /// Of those, the self-citations (they stay in the list).
+    pub citing_self: usize,
     /// The data of the Analysis page (same builders), only when charts were asked for.
     pub analysis: Option<crate::insights::Analysis>,
     /// The data of the optional citing-works sections, only when one was asked for.
@@ -130,6 +135,40 @@ pub fn in_range(date: &str, precision: &str, from: NaiveDate, to: NaiveDate) -> 
         "month" => date >= &from_s[..7] && date <= &to_s[..7],
         _ => date >= &from_s[..4] && date <= &to_s[..4],
     }
+}
+
+/// One entry per citing work: a work that cites several articles is a single row listing them all.
+fn merge_citing(rows: &[db::CitingRow], from: NaiveDate, to: NaiveDate) -> Vec<ReportCiting> {
+    let mut out: Vec<ReportCiting> = Vec::new();
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    for c in rows.iter().filter(|c| in_range(&c.date, &c.precision, from, to)) {
+        match at.get(c.citing_id.as_str()) {
+            Some(&i) => {
+                let r = &mut out[i];
+                if !c.article_title.is_empty() && !r.article.split("; ").any(|a| a == c.article_title) {
+                    if !r.article.is_empty() {
+                        r.article.push_str("; ");
+                    }
+                    r.article.push_str(&c.article_title);
+                }
+            }
+            None => {
+                at.insert(c.citing_id.as_str(), out.len());
+                out.push(ReportCiting {
+                    id: c.citing_id.clone(),
+                    date: c.date.clone(),
+                    title: c.title.clone(),
+                    venue: c.venue.clone(),
+                    article: c.article_title.clone(),
+                    ojp: c.ojp,
+                    ojp_state: c.ojp_state,
+                    ojp_field: c.ojp_field.clone(),
+                    ojp_n: c.ojp_n,
+                });
+            }
+        }
+    }
+    out
 }
 
 pub fn build(
@@ -206,22 +245,15 @@ pub fn build(
 
     let mut citing: Vec<ReportCiting> = Vec::new();
     let mut citing_total = 0usize;
+    let mut citing_self = 0usize;
     if opts.include_citing {
-        for c in db::citing_works(conn)? {
-            if in_range(&c.date, &c.precision, from, to) {
-                citing_total += 1;
-                citing.push(ReportCiting {
-                    date: c.date,
-                    title: c.title,
-                    venue: c.venue,
-                    article: c.article_title,
-                    ojp: c.ojp,
-                    ojp_state: c.ojp_state,
-                    ojp_field: c.ojp_field,
-                    ojp_n: c.ojp_n,
-                });
-            }
-        }
+        use chrono::Datelike;
+        let rows = db::citing_works(conn)?;
+        citing = merge_citing(&rows, from, to);
+        citing_total = citing.len();
+        // Self-citations stay in the list (it is a log of every work that cites); only their count is told.
+        let flags = crate::citers::flags(conn, orcid, chrono::Local::now().year())?;
+        citing_self = citing.iter().filter(|c| flags.get(&c.id).is_some_and(|f| f.0)).count();
     }
     let charts: Vec<String> =
         CHART_IDS.iter().filter(|id| opts.charts.iter().any(|c| c == **id)).map(|id| id.to_string()).collect();
@@ -229,7 +261,7 @@ pub fn build(
     let citers = if wants("citgeo") || wants("citfields") || wants("citself") || wants("citojp") {
         use chrono::Datelike;
         let year = chrono::Local::now().year();
-        let f = || crate::citers::Filter { from: opts.from.trim().to_string(), to: opts.to.trim().to_string(), article: String::new(), exclude_self: false };
+        let f = || crate::citers::Filter { from: opts.from.trim().to_string(), to: opts.to.trim().to_string(), article: String::new(), exclude_self: true };
         Some(CitersReport {
             countries: if wants("citgeo") { Some(crate::citers::build_countries(conn, orcid, year, f())?) } else { None },
             institutions: if wants("citgeo") { Some(crate::citers::build_institutions(conn, orcid, year, f())?) } else { None },
@@ -260,6 +292,7 @@ pub fn build(
         yearly: db::yearly_for(conn, end_snap.id)?,
         citing,
         citing_total,
+        citing_self,
         analysis,
         citers,
         ojp_meta: crate::ojp::meta(),
@@ -378,5 +411,29 @@ mod tests {
         assert!(matches!(build(&conn, &rev, "", "x"), Err(ReportError::Range)));
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_work_citing_two_articles_is_counted_once() {
+        let (from, to) = (day("2026-01-01"), day("2026-12-31"));
+        let row = |id: &str, art: &str, date: &str| db::CitingRow {
+            citing_id: id.into(),
+            title: format!("Work {id}"),
+            article_title: art.into(),
+            date: date.into(),
+            precision: "day".into(),
+            ..db::CitingRow::default()
+        };
+        let rows = vec![
+            row("W1", "Alpha study", "2026-05-01"),
+            row("W1", "Beta study", "2026-05-01"),
+            row("W1", "Alpha study", "2026-05-01"),
+            row("W2", "Alpha study", "2026-06-01"),
+            row("W3", "Beta study", "2025-06-01"),
+        ];
+        let merged = merge_citing(&rows, from, to);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].article, "Alpha study; Beta study");
+        assert_eq!(merged[1].article, "Alpha study");
     }
 }
