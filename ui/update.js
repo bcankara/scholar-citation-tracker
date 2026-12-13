@@ -11,9 +11,18 @@
   let hasNotes = false;
   let nf = new Intl.NumberFormat("en-US");
 
+  /** Release notes are written in Turkish and English under "## Türkçe" and "## English": keep the UI language's part. */
+  function langSection(text) {
+    const parts = text.split(/^##\s+(Türkçe|English)\s*$/m);
+    if (parts.length < 3) return text;
+    const want = window.I18N.lang === "tr" ? "Türkçe" : "English";
+    for (let i = 1; i < parts.length; i += 2) if (parts[i] === want) return parts[i + 1];
+    return text;
+  }
+
   /** Release notes in a short, plain form: no markdown heading marks or bold, at most 600 characters. */
   function notesExcerpt(notes) {
-    const plain = String(notes || "").replace(/\r/g, "").replace(/^#{1,6}\s*/gm, "").replace(/\*\*/g, "").trim();
+    const plain = langSection(String(notes || "").replace(/\r/g, "")).replace(/^#{1,6}\s*/gm, "").replace(/\*\*/g, "").trim();
     if (plain.length <= 600) return plain;
     const cut = plain.slice(0, 600), i = cut.lastIndexOf("\n");
     return (i > 300 ? cut.slice(0, i) : cut).trimEnd() + "…";
