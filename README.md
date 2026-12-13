@@ -130,9 +130,9 @@ Each article opens to its history chart and every change in its count, the match
 
 ### Milestones
 
-Milestones record, once and quietly, when a measure reaches a threshold: citations, h and i10, how many countries, continents, institutions, languages and fields cite you, whether a review, a book or a thesis has cited you, and how long your work keeps being cited. The Dashboard shows the three latest; the **Milestones** tab of the Analysis shows the ones earned, grouped by category, each with its tier dots and the date of its evidence (the month for OpenAlex records, the day it was seen for Scholar). A milestone is never taken away if a value falls and is never announced twice. There is no ranking, no streak and no remaining count.
+Milestones record, once, when a measure reaches a threshold: citations, h and i10, how many countries, continents, institutions, languages and fields cite you, whether a review, a book or a thesis has cited you, and how long your work keeps being cited. The Dashboard shows the three latest; the **Milestones** tab of the Analysis shows the ones earned, grouped by category, each with its tier dots and the date of its evidence (the month for OpenAlex records, the day it was seen for Scholar). Self-citations never count towards the milestones based on OpenAlex. A new milestone appears on the Dashboard with the same short reveal as the country flags; those reached in the past are added quietly. A milestone is never taken away if a value falls and is never announced twice. There is no ranking, no streak and no remaining count.
 
-<!-- milestones screenshot -->
+<img src="docs/images/en-milestones.png" alt="The Milestones tab of the Analysis page: milestones earned by category, with tier dots and evidence dates" width="100%">
 
 ### Report (PDF) and Excel
 

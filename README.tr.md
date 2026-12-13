@@ -130,9 +130,9 @@ Her makale; geçmiş grafiği ve sayısındaki her değişiklik, eşleşen OpenA
 
 ### Kilometre taşları
 
-Kilometre taşları, bir ölçü eşiğe ulaştığında bunu bir kez ve sessizce kaydeder: atıf, h ve i10, size kaç ülkeden, kıtadan, kurumdan, dilden ve alandan atıf geldiği, bir derleme, kitap ya da tezin size atıf yapıp yapmadığı ve çalışmanızın ne kadar süredir atıf aldığı. Panel en son üçünü gösterir; Analiz'in **Kilometre taşları** sekmesi kazanılanları kategoriye göre, kademe noktaları ve kanıtının tarihiyle (OpenAlex kayıtlarında ay, Scholar'da gözlendiği gün) listeler. Değer düşse de bir kilometre taşı geri alınmaz ve iki kez bildirilmez. Sıralama, seri ya da kalan sayacı yoktur.
+Kilometre taşları, bir ölçü eşiğe ulaştığında bunu bir kez kaydeder: atıf, h ve i10, size kaç ülkeden, kıtadan, kurumdan, dilden ve alandan atıf geldiği, bir derleme, kitap ya da tezin size atıf yapıp yapmadığı ve çalışmanızın ne kadar süredir atıf aldığı. Panel en son üçünü gösterir; Analiz'in **Kilometre taşları** sekmesi kazanılanları kategoriye göre, kademe noktaları ve kanıtının tarihiyle (OpenAlex kayıtlarında ay, Scholar'da gözlendiği gün) listeler. OpenAlex'e dayanan taşlarda öz atıflar sayılmaz. Yeni bir taş, ülke bayraklarındaki kısa açılış animasyonuyla Panel'de görünür; geçmişte kazanılmış olanlar ise sessizce eklenir. Değer düşse de bir kilometre taşı geri alınmaz ve iki kez bildirilmez. Sıralama, seri ya da kalan sayacı yoktur.
 
-<!-- milestones screenshot -->
+<img src="docs/images/tr-milestones.png" alt="Analiz sayfasının Kilometre taşları sekmesi: kategorilere göre kazanılan taşlar, kademe noktaları ve kanıt tarihleri" width="100%">
 
 ### Rapor (PDF) ve Excel
 

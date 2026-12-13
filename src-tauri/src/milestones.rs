@@ -352,7 +352,8 @@ fn evaluate(conn: &Connection, profile_id: &str, orcid: &str, now: DateTime<Utc>
 
     let mut values: HashMap<&'static str, i64> = HashMap::new();
     let mut fresh: Vec<NewMilestone> = Vec::new();
-    let mut silent_n: HashMap<&'static str, i64> = HashMap::new();
+    // distinct milestones (cards), not tiers, per source
+    let mut silent_n: HashMap<&'static str, std::collections::HashSet<&'static str>> = HashMap::new();
     let initialized = |s: Source| -> Result<bool> { Ok(db::get_state(&tx, &init_key(profile_id, s))?.is_some()) };
     let scholar_ready = initialized(Source::Scholar)?;
     let openalex_ready = initialized(Source::OpenAlex)?;
@@ -380,7 +381,7 @@ fn evaluate(conn: &Connection, profile_id: &str, orcid: &str, now: DateTime<Utc>
                 continue;
             }
             if silent {
-                *silent_n.entry(d.source.as_str()).or_insert(0) += 1;
+                silent_n.entry(d.source.as_str()).or_default().insert(d.key);
             } else {
                 fresh.push(NewMilestone { key: d.key.to_string(), tier: r.tier });
                 db::record_event(
@@ -403,7 +404,7 @@ fn evaluate(conn: &Connection, profile_id: &str, orcid: &str, now: DateTime<Utc>
             continue;
         }
         db::set_state(&tx, &init_key(profile_id, source), &db::ts(now))?;
-        let n = silent_n.get(source.as_str()).copied().unwrap_or(0);
+        let n = silent_n.get(source.as_str()).map_or(0, |k| k.len());
         if n > 0 {
             db::record_event(
                 &tx,
