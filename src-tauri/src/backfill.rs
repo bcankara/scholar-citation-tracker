@@ -2461,6 +2461,18 @@ pub fn start_as(app: &AppHandle, sh: &Arc<Shared>, mode: Mode, user: bool) -> St
                     })
                     .await;
                 }
+                if stores_citing {
+                    // what the stored citing works now show (countries, institutions, ...) may have reached a milestone
+                    let (ev_app, ev_path, pid, orcid) = (app.clone(), path.clone(), settings.profile_id.clone(), settings.orcid.clone());
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        if let Ok(conn) = db::open(&ev_path) {
+                            if crate::milestones::evaluate_quietly(&conn, &pid, &orcid) > 0 {
+                                events::announce(&ev_app);
+                            }
+                        }
+                    })
+                    .await;
+                }
                 if settings.notify {
                     notify_new_citing(&app, &lang, sum);
                 }

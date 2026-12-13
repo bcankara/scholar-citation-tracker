@@ -265,6 +265,8 @@ pub struct Work {
     pub id: String,
     pub title: String,
     pub date: String,
+    /// How exact `date` is: `day`, `month` or `year`.
+    pub precision: String,
     /// First day the date names (`YYYY-MM-DD`).
     pub start: String,
     /// First day after the period the date names (exclusive).
@@ -425,6 +427,7 @@ pub fn build_works(raws: &[Raw], article: &str, ctx: &Ctx) -> Vec<Work> {
             id: id.to_string(),
             title: best.title.clone(),
             date: best.date.clone(),
+            precision: best.precision.clone(),
             year: start[..4].parse().unwrap_or(0),
             end: end_of(&start, &best.precision),
             start,

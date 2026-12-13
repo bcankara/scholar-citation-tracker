@@ -267,19 +267,21 @@ async fn log_attempt(path: PathBuf, cycle: String, attempt: u32, status: &'stati
 
 struct Stored {
     change: Option<db::Change>,
-    /// Journey waypoints this snapshot reached (their "goal" events are already stored).
-    waypoints: usize,
+    /// Milestones this snapshot reached (their events are already stored).
+    milestones: usize,
     total: i64,
     articles: usize,
 }
 
-fn store_snapshot(path: &std::path::Path, profile_id: &str, data: &scholar::ProfileData) -> anyhow::Result<Stored> {
+fn store_snapshot(path: &std::path::Path, profile_id: &str, orcid: &str, data: &scholar::ProfileData) -> anyhow::Result<Stored> {
     let mut conn = db::open(path)?;
-    let (id, reached) = db::insert_snapshot_tracked(&mut conn, profile_id, Utc::now(), data)?;
+    let now = Utc::now();
+    let id = db::insert_snapshot(&mut conn, profile_id, now, data)?;
     let change = db::change_since_previous(&conn, id)?;
+    let milestones = crate::milestones::evaluate_quietly(&conn, profile_id, orcid);
     Ok(Stored {
         change,
-        waypoints: reached.len(),
+        milestones,
         total: data.stats.cit_all,
         articles: data.articles.len(),
     })
@@ -315,6 +317,7 @@ async fn attempt(app: &AppHandle, sh: &Shared) -> Result<String, (&'static str, 
     let path = settings.data_path();
     let db_file = db::db_path_in(&path);
     let pid = settings.profile_id.clone();
+    let orcid = settings.orcid.clone();
     let data_for_db = data.clone();
     // A page that lost its article list must not become a snapshot (see validate_article_list).
     let prev_file = db_file.clone();
@@ -329,13 +332,13 @@ async fn attempt(app: &AppHandle, sh: &Shared) -> Result<String, (&'static str, 
     .await
     .flatten();
     scholar::validate_article_list(&data, previous).map_err(|e| (e.status(), e.user_message(&lang)))?;
-    let stored = blocking(move || store_snapshot(&db_file, &pid, &data_for_db))
+    let stored = blocking(move || store_snapshot(&db_file, &pid, &orcid, &data_for_db))
         .await
         .ok_or(("parse", i18n::tr(&lang, "log.store_crashed").to_string()))?
         .map_err(|e| ("parse", i18n::trf(&lang, "log.store_failed", &[&format!("{e:#}")])))?;
 
     set_tray_tooltip(app, &lang, Some(stored.total));
-    if stored.waypoints > 0 {
+    if stored.milestones > 0 {
         crate::events::announce(app);
     }
     if let Some(data) = stored.change.as_ref().and_then(db::scholar_event_data) {

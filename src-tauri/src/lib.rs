@@ -7,6 +7,7 @@ mod events;
 mod export;
 mod i18n;
 mod insights;
+mod milestones;
 mod ojp;
 mod pdf;
 mod report;
@@ -874,34 +875,27 @@ async fn mark_countries_seen(state: State<'_, AppState>, codes: Vec<String>) -> 
     with_db(&state, move |conn| db::mark_countries_seen(conn, &codes)).await
 }
 
+/// The milestones reached (evaluated first, so a tier reached since the last look is included).
 #[tauri::command]
-async fn get_journey(state: State<'_, AppState>) -> CmdResult<db::JourneyState> {
-    let profile_id = lock(&state.settings).profile_id.clone();
-    let today = chrono::Local::now().date_naive();
-    with_db(&state, move |conn| db::journey_state(conn, &profile_id, today)).await
+async fn get_milestones(app: AppHandle, state: State<'_, AppState>) -> CmdResult<milestones::State> {
+    let (profile_id, orcid) = {
+        let s = lock(&state.settings);
+        (s.profile_id.clone(), s.orcid.clone())
+    };
+    let out = with_db(&state, move |conn| milestones::state(conn, &profile_id, &orcid, Utc::now())).await?;
+    if out.fresh > 0 {
+        events::announce(&app);
+    }
+    Ok(out)
 }
 
+/// The opening animation of these milestones was played (or skipped): they are not shown again.
 #[tauri::command]
-async fn mark_journey_seen(state: State<'_, AppState>, profile_id: String, thresholds: Vec<i64>) -> CmdResult<()> {
+async fn mark_milestones_seen(state: State<'_, AppState>, profile_id: String, items: Vec<milestones::MilestoneRef>) -> CmdResult<()> {
     if lock(&state.settings).profile_id != profile_id {
         return Ok(());
     }
-    with_db(&state, move |conn| db::mark_journey_seen(conn, &profile_id, &thresholds)).await
-}
-
-/// The full opening animation of the Journey page was played once.
-#[tauri::command]
-async fn mark_journey_intro_seen(state: State<'_, AppState>, profile_id: String) -> CmdResult<()> {
-    if lock(&state.settings).profile_id != profile_id {
-        return Ok(());
-    }
-    with_db(&state, move |conn| db::set_journey_intro_seen(conn, &profile_id)).await
-}
-
-/// Stores the goal of one year (0 clears it).
-#[tauri::command]
-async fn set_year_goal(state: State<'_, AppState>, year: i32, target: i64) -> CmdResult<()> {
-    with_db(&state, move |conn| db::set_year_goal(conn, year, target)).await
+    with_db(&state, move |conn| milestones::mark_seen(conn, &profile_id, &items)).await
 }
 
 /// The period / article filter of the "Citing works" tab of the Analysis page: `from` / `to` are
@@ -1514,10 +1508,6 @@ pub fn run() {
             get_health,
             get_citing_works,
             get_panel_countries,
-            get_journey,
-            mark_journey_seen,
-            mark_journey_intro_seen,
-            set_year_goal,
             mark_countries_seen,
             get_citers_meta,
             get_citers_countries,
@@ -1537,6 +1527,8 @@ pub fn run() {
             get_budget_pause,
             get_day_detail,
             set_goal,
+            get_milestones,
+            mark_milestones_seen,
             get_risers,
             get_next_steps,
             get_distribution,
