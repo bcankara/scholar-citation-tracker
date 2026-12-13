@@ -28,12 +28,12 @@ for (const id of ["trend", "period", "article", "index", "calendar", "dist", "ci
 for (const g of ["day", "month", "year"]) for (const l of ["tr", "en"]) if (!dict[l]["main.g_" + g]) fail(`missing ${l} main.g_${g}`);
 
 // every milestone has a name, a tier text (plural and singular), a criterion and a category in both languages
-const msKeys = ["first_citation", "independent_first", "citations", "h_index", "i10_index", "cited_articles", "countries", "continents", "institutions", "languages", "fields", "domains", "cited_in_review", "cited_in_book", "cited_in_thesis", "distinct_years", "long_lived", "early_echo"];
+const msKeys = ["first_citation", "independent_first", "citations", "h_index", "best_paper", "cited_articles", "yearly_peak", "citation_streak", "long_lived", "enduring_articles", "paper_streak", "countries", "paper_countries", "institutions", "cross_border", "languages", "fields", "paper_subfields", "cited_in_review", "cited_in_book", "cited_in_thesis", "cited_in_conference", "citing_venues", "independent_works", "citing_authors", "highly_cited_citing", "open_access_citing"];
 for (const k of msKeys) for (const l of ["tr", "en"]) for (const p of ["ms.n_", "ms.t_", "ms.c_"]) if (!dict[l][p + k]) fail(`missing ${l} ${p}${k}`);
 for (const k of msKeys) for (const l of ["tr", "en"]) if (!dict[l]["ms.t_" + k + "_one"]) fail(`missing ${l} ms.t_${k}_one`);
-for (const k of ["nav.milestones", "ms.page_title", "ms.page_sub", "ms.not_yet", "ms.src_scholar", "ms.src_openalex_note", "ms.d_reached", "ms.d_not_reached", "ms.d_go", "ms.d_close"]) for (const l of ["tr", "en"]) if (!dict[l][k]) fail(`missing ${l} ${k}`);
-for (const k of ["an.tab_milestones", "ms.dots_label"]) for (const l of ["tr", "en"]) if (k in dict[l]) fail(`old Analysis-tab key still present: ${l} ${k}`);
-for (const c of ["start", "scholar", "reach", "fields", "time"]) for (const l of ["tr", "en"]) if (!dict[l]["ms.cat_" + c]) fail(`missing ${l} ms.cat_${c}`);
+for (const k of ["nav.milestones", "ms.page_title", "ms.page_sub", "ms.not_yet", "ms.src_scholar", "ms.src_openalex_note", "ms.d_reached", "ms.d_not_reached", "ms.d_go", "ms.d_close", "ms.cat_stars", "ms.d_before", "ms.d_cited_article", "ms.d_items", "ms.d_more", "ms.d_loading", "ms.d_error", "ms.d_retry", "ms.note.scholar_no_citer", "nc.ms_renewed"]) for (const l of ["tr", "en"]) if (!dict[l][k]) fail(`missing ${l} ${k}`);
+for (const k of ["an.tab_milestones", "ms.dots_label", "ms.round", "ms.cat_scholar", "ms.n_i10_index", "ms.n_continents", "ms.n_domains", "ms.n_distinct_years", "ms.n_early_echo"]) for (const l of ["tr", "en"]) if (k in dict[l]) fail(`removed key still present: ${l} ${k}`);
+for (const c of ["start", "impact", "time", "reach", "fields", "type", "citers"]) for (const l of ["tr", "en"]) if (!dict[l]["ms.cat_" + c]) fail(`missing ${l} ms.cat_${c}`);
 // the catalogue of the UI lists the same milestones, in the same order, as the one in src-tauri/src/milestones.rs
 const msUi = fs.readFileSync(path.join(ui, "milestones.js"), "utf8");
 const uiKeys = [...msUi.matchAll(/\{ key: "([a-z0-9_]+)", cat: "/g)].map((m) => m[1]);

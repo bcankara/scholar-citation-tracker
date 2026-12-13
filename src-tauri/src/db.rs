@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS backfill_citations(
     topic TEXT NOT NULL DEFAULT '',
     topic_field TEXT NOT NULL DEFAULT '',
     topic_domain TEXT NOT NULL DEFAULT '',
+    topic_subfield TEXT NOT NULL DEFAULT '',
     work_type TEXT NOT NULL DEFAULT '',
     language TEXT NOT NULL DEFAULT '',
     oa_status TEXT NOT NULL DEFAULT '',
@@ -197,7 +198,7 @@ pub fn open(path: &Path) -> Result<Connection> {
 
 /// Columns added after a table first existed: (table, column, definition). Databases created
 /// with the older column set get them here (idempotent: a column is only added when missing).
-const EXTRA_COLUMNS: [(&str, &str, &str); 22] = [
+const EXTRA_COLUMNS: [(&str, &str, &str); 23] = [
     ("backfill_citations", "venue", "TEXT NOT NULL DEFAULT ''"),
     ("backfill_citations", "doi", "TEXT NOT NULL DEFAULT ''"),
     ("backfill_citations", "url", "TEXT NOT NULL DEFAULT ''"),
@@ -224,6 +225,10 @@ const EXTRA_COLUMNS: [(&str, &str, &str); 22] = [
     // 1.4.0: OpenAlex source id (S...) of the venue, the first key of the OJP lookup. Rows stored
     // before get it at the next refresh; until then the ISSNs match.
     ("backfill_citations", "source_id", "TEXT NOT NULL DEFAULT ''"),
+    // 2.2.0: the primary topic's subfield (the milestones count subfields). Adding the column to a
+    // table that holds rows marks them all as not enriched, once, so the refresh reads them again
+    // (that read also stores the OpenAlex author ids the 2.2.0 milestones count).
+    ("backfill_citations", "topic_subfield", "TEXT NOT NULL DEFAULT ''"),
     // 1.6.0: the Scholar citation count of the article when OpenAlex was last asked about it
     // (NULL for rows written before). The daily refresh retries an unmatched article when this
     // count has grown.
@@ -241,6 +246,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         }
         if !have.iter().any(|c| c == col) {
             conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
+            if table == "backfill_citations" && col == "topic_subfield" {
+                conn.execute("UPDATE backfill_citations SET enriched=0", [])?;
+            }
         }
     }
     // 2.1.0: the Journey page is gone. Its tables and per-year goals are removed (the "goal"
@@ -256,6 +264,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             "DELETE FROM app_state WHERE key LIKE 'journey\\_goal:%' ESCAPE '\\' OR key LIKE 'journey\\_intro\\_seen:%' ESCAPE '\\'",
             [],
         )?;
+        // 2.2.0: the milestone catalogue was renewed
+        crate::milestones::migrate_v2(conn)?;
     }
     Ok(())
 }
@@ -930,6 +940,8 @@ pub struct CitingRecord {
     pub topic: String,
     pub topic_field: String,
     pub topic_domain: String,
+    /// Subfield of the primary topic (empty when unknown).
+    pub topic_subfield: String,
     /// OpenAlex work type: article, review, preprint, book-chapter, dissertation, ...
     pub work_type: String,
     /// ISO 639-1 language code (empty when unknown).
@@ -953,8 +965,8 @@ fn insert_citing_rows(tx: &rusqlite::Transaction, key: &str, source: &str, citin
            (article_key, source, citing_id, citing_title, citing_date, date_precision,
             venue, doi, url, authors, countries, issn_list,
             institutions, authorships, author_orcids, topic, topic_field, topic_domain, work_type,
-            language, oa_status, publisher, source_type, cited_by, enriched, source_id)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,1,?25)",
+            language, oa_status, publisher, source_type, cited_by, enriched, source_id, topic_subfield)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,1,?25,?26)",
     )?;
     for c in citing {
         ins.execute(params![
@@ -982,7 +994,8 @@ fn insert_citing_rows(tx: &rusqlite::Transaction, key: &str, source: &str, citin
             c.publisher,
             c.source_type,
             c.cited_by,
-            c.source_id
+            c.source_id,
+            c.topic_subfield
         ])?;
     }
     Ok(())
@@ -1264,7 +1277,7 @@ pub const EVENTS_KEEP: i64 = 200;
 pub struct EventRow {
     pub id: i64,
     pub at: String,
-    /// "scholar" | "citing" | "update" | "health" | "budget" | "country" | "goal" | "milestone" | "milestone_initial"
+    /// "scholar" | "citing" | "update" | "health" | "budget" | "country" | "goal" | "milestone" | "milestone_initial" | "milestones_renewed"
     pub kind: String,
     pub data: serde_json::Value,
     pub read: bool,
@@ -3159,11 +3172,55 @@ mod tests {
         let cols: i64 = conn
             .query_row("SELECT COUNT(*) FROM pragma_table_info('backfill_citations')", [], |r| r.get(0))
             .expect("cols");
-        assert_eq!(cols, 12 + 14, "the 1.2.0 table plus the 1.3.0 columns and the 1.4.0 source_id");
+        assert_eq!(cols, 12 + 15, "the 1.2.0 table plus the 1.3.0 columns, the 1.4.0 source_id and the 2.2.0 subfield");
         let issn: String = conn
             .query_row("SELECT issn_list FROM backfill_citations WHERE citing_id='W1'", [], |r| r.get(0))
             .expect("issn column");
         assert_eq!(issn, "");
+    }
+
+    #[test]
+    fn adding_the_subfield_column_marks_rows_for_a_second_read_once() {
+        let conn = Connection::open_in_memory().expect("db");
+        // a 2.1.x table: every column but the 2.2.0 subfield, rows already enriched
+        conn.execute_batch(
+            "CREATE TABLE backfill_citations(article_key TEXT NOT NULL, source TEXT NOT NULL, citing_id TEXT NOT NULL,
+               citing_title TEXT NOT NULL DEFAULT '', citing_date TEXT NOT NULL, date_precision TEXT NOT NULL,
+               enriched INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(article_key, citing_id));
+             INSERT INTO backfill_citations VALUES('k','openalex','W1','One','2020-01-01','day',1);
+             INSERT INTO backfill_citations VALUES('k','openalex','W2','Two','2020-02-01','day',1);",
+        )
+        .expect("old table");
+        migrate(&conn).expect("first");
+        let enriched = |c: &Connection| -> Vec<i64> {
+            let mut st = c.prepare("SELECT enriched FROM backfill_citations ORDER BY citing_id").expect("prepare");
+            st.query_map([], |r| r.get(0)).expect("query").collect::<rusqlite::Result<Vec<_>>>().expect("rows")
+        };
+        assert_eq!(enriched(&conn), [0, 0], "every stored row is read again");
+        let sub: String = conn
+            .query_row("SELECT topic_subfield FROM backfill_citations WHERE citing_id='W1'", [], |r| r.get(0))
+            .expect("column");
+        assert_eq!(sub, "");
+        // the refresh fills one row; opening the database again must not undo that
+        conn.execute("UPDATE backfill_citations SET enriched=1 WHERE citing_id='W1'", []).expect("read");
+        migrate(&conn).expect("second");
+        assert_eq!(enriched(&conn), [1, 0], "once only");
+    }
+
+    #[test]
+    fn a_new_database_has_the_subfield_column_and_stores_it() {
+        let mut conn = mem();
+        insert_snapshot(&mut conn, "P", t("2026-11-01T10:00:00Z"), &profile(vec![art("k1", "One", 10)], 1)).expect("s");
+        let rec = CitingRecord {
+            topic_subfield: "Geophysics".into(),
+            authorships: r#"[{"n":"Ada Example","o":"","a":"A1","i":[]}]"#.into(),
+            ..cite("W1", "2024-01-05", "day")
+        };
+        store_backfill_article(&mut conn, &mrec("k1", Some("openalex")), t("2026-11-02T10:00:00Z"), &[rec]).expect("bf");
+        let (sub, enriched): (String, i64) = conn
+            .query_row("SELECT topic_subfield, enriched FROM backfill_citations WHERE citing_id='W1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .expect("row");
+        assert_eq!((sub.as_str(), enriched), ("Geophysics", 1));
     }
 
     fn rich(id: &str, date: &str, venue: &str) -> CitingRecord {

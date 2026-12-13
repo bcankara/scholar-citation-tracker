@@ -907,6 +907,17 @@ async fn get_milestones(app: AppHandle, state: State<'_, AppState>) -> CmdResult
     Ok(out)
 }
 
+/// What one milestone is built from: for every tier the citing work or article that completed it,
+/// and the list of what it counts (see `milestones::detail`).
+#[tauri::command]
+async fn get_milestone_detail(state: State<'_, AppState>, key: String) -> CmdResult<milestones::Detail> {
+    let (profile_id, orcid) = {
+        let s = lock(&state.settings);
+        (s.profile_id.clone(), s.orcid.clone())
+    };
+    with_db(&state, move |conn| milestones::detail(conn, &profile_id, &orcid, &key, Utc::now())).await
+}
+
 /// The opening animation of these milestones was played (or skipped): they are not shown again.
 #[tauri::command]
 async fn mark_milestones_seen(state: State<'_, AppState>, profile_id: String, items: Vec<milestones::MilestoneRef>) -> CmdResult<()> {
@@ -1556,6 +1567,7 @@ pub fn run() {
             get_day_detail,
             set_goal,
             get_milestones,
+            get_milestone_detail,
             mark_milestones_seen,
             get_risers,
             get_next_steps,

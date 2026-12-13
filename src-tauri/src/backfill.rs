@@ -303,6 +303,11 @@ fn valid_source_id(id: &str) -> bool {
     id.len() > 1 && id.starts_with('S') && id[1..].chars().all(|c| c.is_ascii_digit())
 }
 
+/// OpenAlex author id in its short form (`A` and digits).
+fn valid_author_id(id: &str) -> bool {
+    id.len() > 1 && id.starts_with('A') && id[1..].chars().all(|c| c.is_ascii_digit())
+}
+
 fn valid_openalex_id(id: &str) -> bool {
     id.len() > 1 && id.starts_with('W') && id[1..].chars().all(|c| c.is_ascii_digit())
 }
@@ -352,6 +357,7 @@ struct OaNamed {
 #[derive(Deserialize, Default)]
 struct OaTopic {
     display_name: Option<String>,
+    subfield: Option<OaNamed>,
     field: Option<OaNamed>,
     domain: Option<OaNamed>,
 }
@@ -383,6 +389,7 @@ struct OaAuthorship {
 
 #[derive(Deserialize, Default)]
 struct OaAuthorRef {
+    id: Option<String>,
     display_name: Option<String>,
     orcid: Option<String>,
 }
@@ -409,7 +416,7 @@ pub fn bare_orcid(s: &str) -> String {
 }
 
 /// The JSON strings and the ORCID list stored for one citing work's authorships:
-/// (institutions, authorships, author_orcids). Empty strings when there is nothing to store.
+/// (institutions, authorships, author_orcids). An authorship entry is `{"n":name,"o":orcid,"a":author id,"i":[institution keys]}`. Empty strings when there is nothing to store.
 fn authorship_fields(list: &[OaAuthorship]) -> (String, String, String) {
     use serde_json::json;
     let mut insts: Vec<serde_json::Value> = Vec::new();
@@ -436,11 +443,18 @@ fn authorship_fields(list: &[OaAuthorship]) -> (String, String, String) {
         }
         let name = a.author.as_ref().and_then(|x| x.display_name.clone()).unwrap_or_default().trim().to_string();
         let orcid = a.author.as_ref().and_then(|x| x.orcid.as_deref()).map(bare_orcid).unwrap_or_default();
+        let author_id = a
+            .author
+            .as_ref()
+            .and_then(|x| x.id.as_deref())
+            .map(|i| short_id(i, "https://openalex.org/"))
+            .filter(|i| valid_author_id(i))
+            .unwrap_or_default();
         if !orcid.is_empty() && !orcids.contains(&orcid) {
             orcids.push(orcid.clone());
         }
-        if (!name.is_empty() || !orcid.is_empty()) && auths.len() < MAX_AUTHORSHIPS {
-            auths.push(json!({"n": name, "o": orcid, "i": ids}));
+        if (!name.is_empty() || !orcid.is_empty() || !author_id.is_empty()) && auths.len() < MAX_AUTHORSHIPS {
+            auths.push(json!({"n": name, "o": orcid, "a": author_id, "i": ids}));
         }
     }
     let to_s = |v: &[serde_json::Value]| if v.is_empty() { String::new() } else { serde_json::Value::Array(v.to_vec()).to_string() };
@@ -730,6 +744,7 @@ pub fn parse_oa_citing(json: &str) -> Result<(Vec<CitingRecord>, Option<String>)
                 topic: topic.display_name.unwrap_or_default().trim().to_string(),
                 topic_field: named(topic.field),
                 topic_domain: named(topic.domain),
+                topic_subfield: named(topic.subfield),
                 work_type: w.work_type.unwrap_or_default().trim().to_ascii_lowercase(),
                 language: w.language.unwrap_or_default().trim().to_ascii_lowercase(),
                 oa_status: w.open_access.and_then(|o| o.oa_status).unwrap_or_default().trim().to_ascii_lowercase(),
@@ -2873,12 +2888,12 @@ mod tests {
        "primary_location":{"landing_page_url":null,"source":{"display_name":"Invented Letters","type":"Journal",
                            "host_organization_name":"Invented Press","issn_l":"1234-5679"}},
        "authorships":[
-         {"author":{"display_name":"Ada Example","orcid":"https://orcid.org/0000-0002-1825-0097"},
+         {"author":{"id":"https://openalex.org/A5001","display_name":"Ada Example","orcid":"https://orcid.org/0000-0002-1825-0097"},
           "institutions":[{"id":"https://openalex.org/I111","display_name":"Alpha University","country_code":"tr"},
                           {"id":null,"display_name":"Nameless Lab","country_code":null}]},
-         {"author":{"display_name":"Bo Sample","orcid":null},
+         {"author":{"id":"https://openalex.org/A5002","display_name":"Bo Sample","orcid":null},
           "institutions":[{"id":"https://openalex.org/I111","display_name":"Alpha University","country_code":"TR"}]},
-         {"author":{"display_name":"Cy Bad","orcid":"not an orcid"},"institutions":[]}
+         {"author":{"id":"not an id","display_name":"Cy Bad","orcid":"not an orcid"},"institutions":[]}
        ]},
       {"id":"https://openalex.org/W21","title":"Sparse","publication_date":"2026-02-01","publication_year":2026,
        "type":null,"language":null,"open_access":null,"cited_by_count":null,"primary_topic":null,
@@ -2907,10 +2922,15 @@ mod tests {
         assert_eq!(auths[0]["o"], "0000-0002-1825-0097");
         assert_eq!(auths[0]["i"], serde_json::json!(["I111", "n:nameless lab"]));
         assert_eq!(auths[1]["o"], "");
+        assert_eq!(auths[0]["a"], "A5001", "the OpenAlex author id is kept in its short form");
+        assert_eq!(auths[1]["a"], "A5002");
+        assert_eq!(auths[2]["a"], "", "a value that is not an author id is dropped");
+        assert_eq!(r.topic_subfield, "Geophysics");
         // a work with nothing: empty strings and None, not placeholders
         let s = &recs[1];
         assert_eq!((s.work_type.as_str(), s.language.as_str(), s.oa_status.as_str(), s.topic_field.as_str()), ("", "", "", ""));
         assert_eq!((s.institutions.as_str(), s.authorships.as_str(), s.publisher.as_str()), ("", "", ""));
+        assert_eq!(s.topic_subfield, "");
         assert_eq!(s.cited_by, None);
     }
 

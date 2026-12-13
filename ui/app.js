@@ -635,22 +635,40 @@
     const key = state.msDetail;
     const it = state.ms.items.find((x) => x.key === key) || null;
     const had = $("#msDetail").contains(document.activeElement) ? document.activeElement.id : "";
-    $("#msDetailCard").innerHTML = window.Milestones.detailHtml(key, it, nf);
+    const dd = state.msDetailData && state.msDetailData.key === key ? state.msDetailData : { status: "loading" };
+    $("#msDetailCard").innerHTML = window.Milestones.detailHtml(key, it, nf, dd);
     if (had) { const el = $("#" + had); if (el) el.focus(); }
+  }
+  /** Reads what the milestone is built from (get_milestone_detail) and redraws the open dialog with it. */
+  async function loadMsDetail(key) {
+    state.msDetailData = { key, status: "loading" };
+    try {
+      const data = await invoke("get_milestone_detail", { key });
+      if (state.msDetail !== key) return;
+      state.msDetailData = { key, status: "ok", data };
+    } catch (e) {
+      console.error(e);
+      if (state.msDetail !== key) return;
+      state.msDetailData = { key, status: "error" };
+    }
+    if (!$("#msDetail").hidden && state.ms) fillMsDetail();
   }
   function openMsDetail(key, opener) {
     if (!window.Milestones.CATALOG.some((d) => d.key === key)) return;
     state.msDetail = key;
     state.msOpener = opener || null;
+    state.msDetailData = { key, status: "loading" };
     fillMsDetail();
     $("#msDetail").hidden = false;
     $("#msDClose").focus();
+    loadMsDetail(key);
   }
   function closeMsDetail(returnFocus = true) {
     if ($("#msDetail").hidden) return;
     const key = state.msDetail;
     $("#msDetail").hidden = true;
     state.msDetail = null;
+    state.msDetailData = null;
     if (returnFocus) {
       // the page may have been redrawn meanwhile: look the cell up again
       const el = $(`#msGroups [data-ms-open="${CSS.escape(key)}"]`) || state.msOpener;
@@ -2922,6 +2940,10 @@
         if (!M.CATALOG.some((x) => x.key === d.key)) return null;
         return { icon: NC_ICON.goal, title: t("nc.ms"), sub: t("nc.ms_sub", { name: M.name(d.key), tier: M.tierText(d.key, Number(d.tier) || 0, nf) }), nav: "milestones", lines: [] };
       }
+      case "milestones_renewed": {
+        const n = Number(d.count) || 0;
+        return { icon: NC_ICON.goal, title: t("nc.ms_renewed", { n: nf.format(n) }), nav: "milestones", lines: [] };
+      }
       case "milestone_initial": {
         const n = Number(d.n) || 0;
         return { icon: NC_ICON.goal, title: t(n === 1 ? "nc.ms_initial_one" : "nc.ms_initial", { n: nf.format(n) }), nav: "milestones", lines: [] };
@@ -3274,14 +3296,22 @@
     const msDlg = $("#msDetail");
     msDlg.addEventListener("click", (e) => {
       if (e.target === msDlg || e.target.closest("#msDClose")) { closeMsDetail(); return; }
+      const r = e.target.closest("[data-ms-retry]");
+      if (r) { loadMsDetail(r.dataset.msRetry); fillMsDetail(); return; }
+      const l = e.target.closest("[data-ms-url]");
+      if (l) { openLink(l.dataset.msUrl); return; }
       const g = e.target.closest("[data-ms-go]");
       if (g) openMilestone(g.dataset.msGo);
+    });
+    msDlg.addEventListener("keydown", (e) => {
+      const l = e.target.closest && e.target.closest("[data-ms-url]");
+      if (l && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openLink(l.dataset.msUrl); }
     });
     document.addEventListener("keydown", (e) => {
       if (msDlg.hidden) return;
       if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeMsDetail(); return; }
       if (e.key === "Tab") {
-        const f = [...msDlg.querySelectorAll("button:not([disabled])")];
+        const f = [...msDlg.querySelectorAll("button:not([disabled]), [data-ms-url]")];
         if (!f.length) return;
         const first = f[0], last = f[f.length - 1];
         if (e.shiftKey && (document.activeElement === first || !msDlg.contains(document.activeElement))) { e.preventDefault(); last.focus(); }

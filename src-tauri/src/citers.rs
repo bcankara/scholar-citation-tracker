@@ -173,6 +173,7 @@ pub struct Raw {
     pub topic: String,
     pub topic_field: String,
     pub topic_domain: String,
+    pub topic_subfield: String,
     pub work_type: String,
     pub language: String,
     pub oa_status: String,
@@ -192,7 +193,7 @@ pub fn load_raws(conn: &Connection) -> Result<Vec<Raw>> {
                 b.date_precision, b.venue, b.doi, b.url, b.authors, b.countries,
                 b.institutions, b.authorships, b.author_orcids, b.topic, b.topic_field,
                 b.topic_domain, b.work_type, b.language, b.oa_status, b.publisher, b.source_type,
-                b.cited_by, b.enriched, b.source_id, b.issn_list
+                b.cited_by, b.enriched, b.source_id, b.issn_list, b.topic_subfield
          FROM backfill_citations b LEFT JOIN articles a ON a.article_key=b.article_key
          ORDER BY b.citing_date DESC, b.citing_id ASC, b.article_key ASC",
     )?;
@@ -224,6 +225,7 @@ pub fn load_raws(conn: &Connection) -> Result<Vec<Raw>> {
             enriched: r.get::<_, i64>(23)? != 0,
             source_id: r.get(24)?,
             issn_list: r.get(25)?,
+            topic_subfield: r.get(26)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -240,6 +242,8 @@ pub struct Inst {
 pub struct Author {
     pub name: String,
     pub orcid: String,
+    /// OpenAlex author id (`A...`), empty for rows stored before 2.2.0.
+    pub id: String,
     /// Keys of `Work::insts`.
     pub insts: Vec<String>,
 }
@@ -282,11 +286,14 @@ pub struct Work {
     pub topic: String,
     pub field: String,
     pub domain: String,
+    pub subfield: String,
     pub work_type: String,
     pub language: String,
     pub oa: String,
     pub publisher: String,
     pub source_type: String,
+    /// OpenAlex source id of the venue (empty when unknown).
+    pub source_id: String,
     pub cited_by: Option<i64>,
     pub enriched: bool,
     /// OJP of the venue's journal.
@@ -344,6 +351,7 @@ fn parse_authors(json: &str, plain: &str) -> Vec<Author> {
             .map(|x| Author {
                 name: x.get("n").and_then(|y| y.as_str()).unwrap_or("").to_string(),
                 orcid: x.get("o").and_then(|y| y.as_str()).unwrap_or("").to_string(),
+                id: x.get("a").and_then(|y| y.as_str()).unwrap_or("").to_string(),
                 insts: x
                     .get("i")
                     .and_then(|y| y.as_array())
@@ -441,11 +449,13 @@ pub fn build_works(raws: &[Raw], article: &str, ctx: &Ctx) -> Vec<Work> {
             topic: best.topic.clone(),
             field: best.topic_field.clone(),
             domain: best.topic_domain.clone(),
+            subfield: best.topic_subfield.clone(),
             work_type: best.work_type.clone(),
             language: best.language.clone(),
             oa: best.oa_status.clone(),
             publisher: best.publisher.trim().to_string(),
             source_type: best.source_type.clone(),
+            source_id: all_rows.iter().map(|r| r.source_id.as_str()).find(|i| !i.is_empty()).unwrap_or("").to_string(),
             cited_by: best.cited_by,
             enriched: best.enriched,
             ojp: crate::ojp::lookup(
@@ -1125,7 +1135,7 @@ impl Model {
         let mut authors: Vec<AuthorStat> = accs
             .into_values()
             .map(|a| {
-                let probe = Author { name: a.name.clone(), orcid: a.orcid.clone(), insts: vec![] };
+                let probe = Author { name: a.name.clone(), orcid: a.orcid.clone(), insts: vec![], ..Author::default() };
                 let is_self = self.ctx.is_me(&probe).is_some();
                 let is_coauthor = !is_self && author_key(&a.name).is_some_and(|k| self.ctx.coauthors.contains(&k));
                 let mut insts: Vec<(String, usize)> = a.insts.into_iter().collect();
@@ -1876,5 +1886,25 @@ mod tests {
         assert!(!ok("2026-10-25"));
         assert!(ok("2026-10-26"));
         assert_eq!(end_of("2026-12-01", "month"), "2027-01-01");
+    }
+
+    #[test]
+    fn works_carry_author_ids_subfield_and_source_id() {
+        let raw = Raw {
+            article_key: "k1".into(),
+            citing_id: "W1".into(),
+            date: "2024-01-01".into(),
+            precision: "day".into(),
+            authorships: r#"[{"n":"Bo Different","o":"","a":"A77","i":[]},{"n":"Old Row","o":"","i":[]}]"#.into(),
+            topic_subfield: "Geophysics".into(),
+            source_id: "S5".into(),
+            enriched: true,
+            ..Raw::default()
+        };
+        let ctx = Ctx::new("", "Ada Example", ["Ada Example"], 2026);
+        let works = build_works(&[raw], "", &ctx);
+        assert_eq!(works.len(), 1);
+        assert_eq!(works[0].authors.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["A77", ""], "rows stored before 2.2.0 have no id");
+        assert_eq!((works[0].subfield.as_str(), works[0].source_id.as_str()), ("Geophysics", "S5"));
     }
 }
