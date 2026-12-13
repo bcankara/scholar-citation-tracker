@@ -1,0 +1,13 @@
+/* The small update window (update.html). Colours and buttons come from app.css. */
+.upd-body { overflow: hidden; }
+.upd { box-sizing: border-box; height: 100vh; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.upd-head { display: flex; gap: 14px; align-items: center; }
+.upd-logo { width: 44px; height: 44px; flex: none; border-radius: 8px; }
+.upd-head-text { min-width: 0; }
+.upd-title { font: 600 18px/24px var(--font-display); }
+/* about eight lines of the release notes, the rest scrolls */
+.upd .upd-notes { max-height: 128px; margin-top: 4px; }
+
+.upd-progress { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.upd-error { color: var(--neg); background: var(--neg-bg); border-radius: 4px; padding: 8px; user-select: text; word-break: break-word; max-height: 96px; overflow: auto; flex: none; }
+.upd-actions { margin-top: auto; display: flex; justify-content: flex-end; gap: 8px; }

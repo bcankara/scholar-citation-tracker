@@ -256,6 +256,13 @@
       await window.__TAURI__.process.relaunch();
     } catch (e) {
       state.updating = false;
+      if (/already in progress/.test(String(e))) {
+        // the update window started the install: say so instead of reporting a failure
+        renderUpdate();
+        renderAboutResult();
+        updateProgressUi(t("update.in_progress"), null);
+        return;
+      }
       state.aboutRes = { kind: "failed", text: t("update.failed", { error: String(e) }) };
       renderUpdate();
       $("#updateText").textContent = t("update.failed", { error: String(e) });

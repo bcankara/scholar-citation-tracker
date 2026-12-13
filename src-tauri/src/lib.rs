@@ -1482,6 +1482,16 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == updater::WINDOW_LABEL {
+                    // Closing the update window postpones the version. While the installer is being
+                    // downloaded the window stays (it shows the progress; it can still be minimised).
+                    if window.app_handle().state::<Arc<updater::Pending>>().is_installing() {
+                        api.prevent_close();
+                    } else {
+                        updater::snooze_pending(window.app_handle());
+                    }
+                    return;
+                }
                 api.prevent_close();
                 let _ = window.hide();
                 record_visit(window.app_handle(), false);
@@ -1562,6 +1572,7 @@ pub fn run() {
             updater::check_for_updates,
             updater::get_pending_update,
             updater::install_update,
+            updater::update_later,
             updater::app_version,
         ])
         .build(tauri::generate_context!());

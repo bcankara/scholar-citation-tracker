@@ -1,8 +1,11 @@
 //! In-app updates through the Tauri updater plugin.
 //!
 //! The app checks the GitHub release feed (`latest.json`) about a minute after start and then
-//! once a day (when "check automatically" is on). Background failures are silent; only the
-//! manual check from Settings reports its result. Installing downloads the signed installer,
+//! every six hours (when "check automatically" is on). Background failures are silent; only the
+//! manual check from Settings reports its result. When a background check finds a version the
+//! user has not postponed, a small separate window (`update.html`) opens, so the news reaches
+//! the user while the main window is hidden in the tray. "Later" and closing that window
+//! postpone the version for 24 hours (kept in `app_state`). Installing downloads the signed installer,
 //! verifies the signature with the public key in `tauri.conf.json` and starts it in passive
 //! mode, which closes the app and restarts it when done.
 
@@ -11,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::db;
@@ -22,13 +25,74 @@ use crate::settings::Settings;
 /// First automatic check after start.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 /// Period of the automatic checks.
-const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long "Later" (or closing the window) silences the prompt for that version.
+const SNOOZE_SECS: u64 = 24 * 60 * 60;
+/// `app_state` key of the postponed version: "{version}|{unix seconds}".
+const STATE_UPDATE_SNOOZE: &str = "update_snooze";
+/// Label of the update window.
+pub const WINDOW_LABEL: &str = "update";
+
+/// First check delay; debug builds can shorten it with `SCT_UPDATE_FIRST_DELAY_SECS` for testing.
+fn first_check_delay() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(secs) = std::env::var("SCT_UPDATE_FIRST_DELAY_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        return Duration::from_secs(secs);
+    }
+    FIRST_CHECK_DELAY
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// "{version}|{unix seconds}" back into its parts.
+fn parse_snooze(s: &str) -> Option<(String, u64)> {
+    let (v, t) = s.rsplit_once('|')?;
+    if v.is_empty() {
+        return None;
+    }
+    Some((v.to_string(), t.trim().parse().ok()?))
+}
+
+fn format_snooze(version: &str, at: u64) -> String {
+    format!("{version}|{at}")
+}
+
+/// Whether the window should open for `version`: yes unless that very version was postponed less
+/// than 24 hours ago. A newer version is never held back by an older postponement, and a
+/// postponement dated far in the future (the clock was set back) counts for nothing.
+fn should_prompt(version: &str, snooze: Option<(String, u64)>, now: u64) -> bool {
+    match snooze {
+        Some((v, at)) if v == version => {
+            if at > now.saturating_add(SNOOZE_SECS) {
+                return true;
+            }
+            now.saturating_sub(at) >= SNOOZE_SECS
+        }
+        _ => true,
+    }
+}
 
 /// Update found by the last check, waiting for the user to install it.
 #[derive(Default)]
 pub struct Pending {
     update: Mutex<Option<Update>>,
     installing: AtomicBool,
+    /// Postponement kept in memory too: without a profile there is no database to hold it.
+    snooze: Mutex<Option<(String, u64)>>,
+}
+
+impl Pending {
+    pub fn is_installing(&self) -> bool {
+        self.installing.load(Ordering::SeqCst)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -127,18 +191,115 @@ pub async fn check(app: &AppHandle) -> CheckResult {
     }
 }
 
-/// Background loop: first check after a minute, then daily. Never reports failures.
+/// Database that holds the postponement, when a profile (hence a database) exists.
+fn snooze_db(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let state = app.try_state::<crate::AppState>()?;
+    let s = lock(&state.settings);
+    (!s.profile_id.is_empty()).then(|| db::db_path_in(&s.data_path()))
+}
+
+fn read_snooze(app: &AppHandle) -> Option<(String, u64)> {
+    if let Some(path) = snooze_db(app) {
+        let stored = db::open(&path)
+            .and_then(|c| db::get_state(&c, STATE_UPDATE_SNOOZE))
+            .ok()
+            .flatten()
+            .and_then(|v| parse_snooze(&v));
+        if stored.is_some() {
+            return stored;
+        }
+    }
+    lock(&app.state::<Arc<Pending>>().snooze).clone()
+}
+
+fn write_snooze(app: &AppHandle, version: &str, at: u64) {
+    *lock(&app.state::<Arc<Pending>>().snooze) = Some((version.to_string(), at));
+    if let Some(path) = snooze_db(app) {
+        let r = db::open(&path).and_then(|c| db::set_state(&c, STATE_UPDATE_SNOOZE, &format_snooze(version, at)));
+        if let Err(e) = r {
+            eprintln!("update snooze save failed: {e:#}");
+        }
+    }
+}
+
+/// Postpones the pending version for 24 hours.
+pub fn snooze_pending(app: &AppHandle) {
+    let version = lock(&app.state::<Arc<Pending>>().update).as_ref().map(|u| u.version.clone());
+    if let Some(v) = version {
+        write_snooze(app, &v, now_secs());
+    }
+}
+
+/// Opens the update window, or brings the open one to the front. Call it from an async task or a
+/// thread of its own, not from the main thread's event handlers (window creation waits for it).
+pub fn open_window(app: &AppHandle) {
+    // The app may be in the background on macOS while its windows are hidden.
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    if let Some(w) = app.get_webview_window(WINDOW_LABEL) {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("update.html".into()))
+        .title("Scholar Citation Tracker")
+        .inner_size(460.0, 320.0)
+        .center()
+        .resizable(false)
+        .maximizable(false)
+        .always_on_top(true)
+        .skip_taskbar(false)
+        .focused(true)
+        .build();
+    match built {
+        Ok(w) => {
+            let _ = w.set_focus();
+        }
+        Err(e) => eprintln!("update window failed: {e}"),
+    }
+}
+
+/// Opens the window for a background find, unless the version is postponed or an install runs.
+fn prompt_if_due(app: &AppHandle, info: &UpdateInfo) {
+    if app.state::<Arc<Pending>>().is_installing() {
+        return;
+    }
+    if should_prompt(&info.version, read_snooze(app), now_secs()) {
+        open_window(app);
+    }
+}
+
+/// Background loop: first check after a minute, then every six hours. Never reports failures.
 pub async fn run_auto(app: AppHandle, settings: Arc<Mutex<Settings>>) {
-    tokio::time::sleep(FIRST_CHECK_DELAY).await;
+    tokio::time::sleep(first_check_delay()).await;
     loop {
         if lock(&settings).auto_update {
             let r = check(&app).await;
-            if r.status == "error" {
-                eprintln!("automatic update check failed: {}", r.error.unwrap_or_default());
+            match (r.status, r.info) {
+                ("available", Some(info)) => {
+                    let app2 = app.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || prompt_if_due(&app2, &info)).await;
+                }
+                ("error", _) => eprintln!("automatic update check failed: {}", r.error.unwrap_or_default()),
+                _ => {}
             }
         }
         tokio::time::sleep(CHECK_EVERY).await;
     }
+}
+
+/// "Later" in the update window: postpones the version and closes the window.
+#[tauri::command]
+pub async fn update_later(app: AppHandle) -> Result<(), String> {
+    if app.state::<Arc<Pending>>().is_installing() {
+        return Err("update already in progress".to_string());
+    }
+    snooze_pending(&app);
+    if let Some(w) = app.get_webview_window(WINDOW_LABEL) {
+        let _ = w.destroy();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -204,4 +365,47 @@ pub async fn install_update(app: AppHandle, pending: State<'_, Arc<Pending>>) ->
 #[tauri::command]
 pub fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = SNOOZE_SECS;
+
+    #[test]
+    fn prompts_without_a_snooze() {
+        assert!(should_prompt("2.1.1", None, 1_000_000));
+    }
+
+    #[test]
+    fn silent_for_a_day_after_postponing_the_same_version() {
+        let s = Some(("2.1.1".to_string(), 1_000_000));
+        assert!(!should_prompt("2.1.1", s.clone(), 1_000_000));
+        assert!(!should_prompt("2.1.1", s.clone(), 1_000_000 + DAY - 1));
+        assert!(should_prompt("2.1.1", s.clone(), 1_000_000 + DAY));
+        assert!(should_prompt("2.1.1", s, 1_000_000 + 3 * DAY));
+    }
+
+    #[test]
+    fn a_newer_version_ignores_an_older_postponement() {
+        let s = Some(("2.1.1".to_string(), 1_000_000));
+        assert!(should_prompt("2.1.2", s.clone(), 1_000_100));
+        assert!(should_prompt("2.2.0", s, 1_000_100));
+    }
+
+    #[test]
+    fn a_postponement_from_the_far_future_is_void() {
+        let s = Some(("2.1.1".to_string(), 1_000_000 + 10 * DAY));
+        assert!(should_prompt("2.1.1", s, 1_000_000));
+    }
+
+    #[test]
+    fn snooze_text_round_trips() {
+        assert_eq!(parse_snooze(&format_snooze("2.1.1", 1_700_000_000)), Some(("2.1.1".into(), 1_700_000_000)));
+        assert_eq!(parse_snooze("2.1.1-beta|5"), Some(("2.1.1-beta".into(), 5)));
+        assert_eq!(parse_snooze("garbage"), None);
+        assert_eq!(parse_snooze("2.1.1|x"), None);
+        assert_eq!(parse_snooze("|5"), None);
+    }
 }

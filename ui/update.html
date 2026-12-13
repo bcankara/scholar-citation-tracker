@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scholar Citation Tracker</title>
+  <script src="theme-init.js"></script>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="update.css">
+</head>
+<body class="upd-body">
+  <main class="upd" aria-labelledby="updTitle">
+    <div class="upd-head">
+      <img class="upd-logo" src="update-icon.png" alt="" width="44" height="44">
+      <div class="upd-head-text">
+        <div class="caption secondary" data-i18n="app.name">Scholar Citation Tracker</div>
+        <div id="updTitle" class="upd-title"></div>
+        <div id="updCurrent" class="caption secondary"></div>
+      </div>
+    </div>
+    <div id="updNotesWrap" hidden>
+      <div class="caption secondary" data-i18n="update.notes"></div>
+      <div id="updNotes" class="upd-notes caption" tabindex="0"></div>
+    </div>
+    <div id="updProgress" class="upd-progress" hidden>
+      <div id="updProgressText" class="caption"></div>
+      <div class="bar-track"><div id="updBarFill" class="bar-fill"></div></div>
+    </div>
+    <div id="updError" class="upd-error caption" role="alert" hidden></div>
+    <div class="upd-actions">
+      <button id="updLater" type="button" class="btn"><span data-i18n="upd.later"></span></button>
+      <button id="updInstall" type="button" class="btn btn-primary"><span data-i18n="upd.install"></span></button>
+      <button id="updClose" type="button" class="btn btn-primary" hidden><span data-i18n="upd.close"></span></button>
+    </div>
+  </main>
+  <script src="i18n.js"></script>
+  <script src="update.js"></script>
+</body>
+</html>
