@@ -25,7 +25,7 @@
     analysis: null,
     recentAll: false,
     an: { range: "12m", from: "", to: "", tab: "calendar", gran: "month" },
-    ms: null, msHidden: new Set(), msChecking: false,
+    ms: null, msHidden: new Set(), msChecking: false, msDetail: null, msOpener: null,
     cal: { month: "", sel: null, focus: "", source: "all", article: "", days: new Map(), key: "", detail: [], detailKey: "", shown: 120, year: null, yearDays: new Map(), yearKey: "", undatedOpen: false },
     sort: { key: "citations", dir: -1 },
     query: "",
@@ -470,12 +470,12 @@
     },
     onFinish: () => { maybePlayCountryUnlocks(); maybePlayMilestones(); },
     milestone: {
-      iconHtml: (m) => window.Milestones.iconHtml(m.key),
+      badgeHtml: (m, size) => window.Milestones.badgeHtml(m, size, { value: size >= 90, nf }),
       getName: (m) => window.Milestones.name(m.key),
       getTierText: (m) => window.Milestones.tierText(m.key, m.tier, nf),
       getDateLine: (m) => window.Milestones.dateLine(m),
       onPrepare: () => {},
-      getTargetEl: (m) => $(`#msRecent [data-ms-id="${CSS.escape(m.key)}"] .ms-ico`),
+      getTargetEl: (m) => $(`#msRecent [data-ms-id="${CSS.escape(m.key)}"] .ms-row-badge`),
       onReveal: (m) => { state.msHidden.delete(m.key); renderMilestones(m.key); setTimeout(() => renderMilestones(), 1400); },
       onMarkSeen: (list) => markMilestonesSeen(list),
       onFinish: () => { maybePlayCountryUnlocks(); maybePlayMilestones(); },
@@ -593,7 +593,7 @@
     maybePlayMilestones();
   }
 
-  /** The Panel card (the latest earned milestones) and the Analysis tab. `landedKey` marks the row that just arrived. */
+  /** The Panel card (the latest earned milestones) and the Milestones page. `landedKey` marks the row that just arrived. */
   function renderMilestones(landedKey = null) {
     const M = window.Milestones;
     const ms = state.ms;
@@ -609,13 +609,47 @@
       });
       $("#msRecent").innerHTML = rows.join("");
     }
-    if (state.page === "analysis" && state.an.tab === "milestones") renderMilestonesTab();
+    if (state.page === "milestones") renderMilestonesPage();
   }
 
-  function renderMilestonesTab() {
+  /** The Milestones page. Re-drawing it keeps the open detail dialog and the scroll position. */
+  function renderMilestonesPage() {
     const M = window.Milestones;
-    $("#msGroups").innerHTML = M.tabHtml(state.ms ? state.ms.items : [], nf);
+    const ready = state.ms && !noProfile() && state.overview?.snapshot;
+    $("#msGroups").innerHTML = ready ? M.pageHtml(state.ms.items, nf) : `<div class="card empty ms-empty"><div class="empty-icon icon">&#xE7C1;</div><p>${esc(t("ms.empty"))}</p></div>`;
     $("#msCriteriaBody").innerHTML = M.criteriaHtml(nf);
+    if (!$("#msDetail").hidden) {
+      if (ready && state.msDetail) fillMsDetail(); else closeMsDetail(false);
+    }
+  }
+
+  // ---- the detail dialog of a milestone
+  function fillMsDetail() {
+    const key = state.msDetail;
+    const it = state.ms.items.find((x) => x.key === key) || null;
+    const had = $("#msDetail").contains(document.activeElement) ? document.activeElement.id : "";
+    $("#msDetailCard").innerHTML = window.Milestones.detailHtml(key, it, nf);
+    if (had) { const el = $("#" + had); if (el) el.focus(); }
+  }
+  function openMsDetail(key, opener) {
+    if (!window.Milestones.CATALOG.some((d) => d.key === key)) return;
+    state.msDetail = key;
+    state.msOpener = opener || null;
+    fillMsDetail();
+    $("#msDetail").hidden = false;
+    $("#msDClose").focus();
+  }
+  function closeMsDetail(returnFocus = true) {
+    if ($("#msDetail").hidden) return;
+    const key = state.msDetail;
+    $("#msDetail").hidden = true;
+    state.msDetail = null;
+    if (returnFocus) {
+      // the page may have been redrawn meanwhile: look the cell up again
+      const el = $(`#msGroups [data-ms-open="${CSS.escape(key)}"]`) || state.msOpener;
+      if (el && el.isConnected) el.focus();
+    }
+    state.msOpener = null;
   }
 
   function markMilestonesSeen(list) {
@@ -662,13 +696,16 @@
   /** Opens the data a milestone rests on. */
   function openMilestone(key) {
     const to = window.Milestones.target(key);
-    if (to.page === "citing") { go(() => showCitingFor("")); return; }
+    if (to.page === "citing") { go(() => { closeMsDetail(false); showCitingFor(""); }); return; }
     go(() => {
+      closeMsDetail(false);
       state.an.tab = to.tab;
       if (to.sec) window.Citers.focus(to.sec);
       showPage("analysis");
     });
   }
+
+  function openMilestonesPage() { go(() => showPage("milestones")); }
 
   function showCitingForCountry(code) {
     go(() => {
@@ -1643,10 +1680,7 @@
     if (state.an.tab !== "citers") Citers.leave();
     if (state.an.tab !== "calendar") window.YearHeat.dispose($("#yearHeat"));
     if (!state.citingLoaded) loadCiting();
-    const isMs = state.an.tab === "milestones";
-    $("#anRange").hidden = isMs; // a milestone has no period
-    if (isMs) $("#anCustom").hidden = true;
-    ({ trend: renderTrendTab, articles: renderArticlesTab, indices: renderIndicesTab, calendar: renderCalendarTab, citers: () => Citers.render(), milestones: renderMilestonesTab }[state.an.tab])();
+    ({ trend: renderTrendTab, articles: renderArticlesTab, indices: renderIndicesTab, calendar: renderCalendarTab, citers: () => Citers.render() }[state.an.tab])();
   }
 
   // ---- trend tab
@@ -2726,6 +2760,8 @@
     hideTip();
     renderVisit();
     renderBudget();
+    if (prev !== name) closeMsDetail(false);
+    if (name === "milestones") renderMilestonesPage();
     if (name === "panel") { renderMini(); renderRecent(); renderPanelCountries(); renderMilestones(); maybePlayCountryUnlocks(); maybePlayMilestones(); }
     if (name === "articles") loadArticles();
     if (name !== "articles") $("#doiBar").hidden = true;
@@ -2741,7 +2777,7 @@
 
   // ------------------------------------------------------------ back navigation
   const NAV_MAX = 20;
-  const NAV_KEYS = { panel: "nav.panel", articles: "nav.articles", citing: "nav.citing", log: "nav.log", report: "nav.report", settings: "nav.settings", help: "nav.help", analysis: "nav.analysis" };
+  const NAV_KEYS = { panel: "nav.panel", articles: "nav.articles", citing: "nav.citing", log: "nav.log", report: "nav.report", settings: "nav.settings", help: "nav.help", analysis: "nav.analysis", milestones: "nav.milestones" };
   const navSig = () => state.page + (state.page === "analysis" ? ":" + state.an.tab : "");
   function navName(e) {
     const base = NAV_KEYS[e.page] ? t(NAV_KEYS[e.page]) : e.page;
@@ -2938,7 +2974,7 @@
       else if (what === "articles") showPage("articles");
       else if (what === "citing") showCitingFor(key || "");
       else if (what === "country") showCitingForCountry(key || "");
-      else if (what === "milestones") openAnalysis("milestones");
+      else if (what === "milestones") showPage("milestones");
       else if (what === "update") {
         showPage("settings");
         setTimeout(() => { const el = $("#aboutTitle"); if (el) el.scrollIntoView({ block: "center" }); }, 150);
@@ -3210,13 +3246,32 @@
       state.countrySelected = state.countrySelected === b.dataset.code ? null : b.dataset.code;
       renderPanelCountries();
     });
-    $("#msOpenAn").addEventListener("click", () => openAnalysis("milestones"));
-    for (const host of ["#msRecent", "#msGroups"]) {
-      $(host).addEventListener("click", (e) => {
-        const b = e.target.closest("[data-ms]");
-        if (b) openMilestone(b.dataset.ms);
-      });
-    }
+    $("#msOpenAn").addEventListener("click", openMilestonesPage);
+    $("#msRecent").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ms]");
+      if (b) openMilestone(b.dataset.ms);
+    });
+    $("#msGroups").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ms-open]");
+      if (b) openMsDetail(b.dataset.msOpen, b);
+    });
+    const msDlg = $("#msDetail");
+    msDlg.addEventListener("click", (e) => {
+      if (e.target === msDlg || e.target.closest("#msDClose")) { closeMsDetail(); return; }
+      const g = e.target.closest("[data-ms-go]");
+      if (g) openMilestone(g.dataset.msGo);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (msDlg.hidden) return;
+      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeMsDetail(); return; }
+      if (e.key === "Tab") {
+        const f = [...msDlg.querySelectorAll("button:not([disabled])")];
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !msDlg.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && (document.activeElement === last || !msDlg.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+      }
+    }, true);
     $("#cdViewCiting").addEventListener("click", () => { if (state.countrySelected) showCitingForCountry(state.countrySelected); });
     $("#cdClose").addEventListener("click", () => { state.countrySelected = null; renderPanelCountries(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { maybePlayCountryUnlocks(); maybePlayMilestones(); } });

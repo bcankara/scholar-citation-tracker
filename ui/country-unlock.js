@@ -138,7 +138,7 @@
 
   /** One runner plays two kinds of arrivals on the same stage card: new countries (`run`) and new
    *  milestones (`runMilestones`). They never play at the same time. `opts` holds the country callbacks;
-   *  `opts.milestone` the milestone ones (getName, getTierText, getDateLine, iconHtml, getTargetEl,
+   *  `opts.milestone` the milestone ones (getName, getTierText, getDateLine, badgeHtml, getTargetEl,
    *  onPrepare, onReveal, onMarkSeen, onFinish). */
   function createRunner(opts) {
     let runId = 0;
@@ -190,8 +190,8 @@
         skipKey: "ms.skip",
         barAlways: true,
         card: "#milestonesCard",
-        stageHtml: (x) => `<span class="ms-stage-ico">${m.iconHtml(x)}</span>`,
-        flightHtml: (x) => `<span class="ms-stage-ico ms-fly">${m.iconHtml(x)}</span>`,
+        stageHtml: (x) => `<span class="ms-stage-badge">${m.badgeHtml(x, 96)}</span>`,
+        flightHtml: (x) => `<span class="ms-stage-badge ms-fly">${m.badgeHtml(x, 44)}</span>`,
         text: (x) => ({ name: m.getName(x), delta: m.getTierText(x), sub: m.getDateLine(x) }),
         prepare: (x) => m.onPrepare(x),
         target: (x) => m.getTargetEl(x),

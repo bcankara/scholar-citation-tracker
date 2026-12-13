@@ -15,6 +15,7 @@
         <button class="nav-item" data-page="articles" data-i18n-title="nav.articles" title=""><span class="nav-pill"></span><span class="icon">&#xE8A5;</span><span class="nav-label" data-i18n="nav.articles"></span></button>
         <button class="nav-item" data-page="citing" data-i18n-title="nav.citing" title=""><span class="nav-pill"></span><span class="icon">&#xE716;</span><span class="nav-label" data-i18n="nav.citing"></span></button>
         <button class="nav-item" data-page="analysis" data-i18n-title="nav.analysis" title=""><span class="nav-pill"></span><span class="icon">&#xE9D2;</span><span class="nav-label" data-i18n="nav.analysis"></span></button>
+        <button class="nav-item" data-page="milestones" data-i18n-title="nav.milestones" title=""><span class="nav-pill"></span><span class="icon nav-svg"><svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="6" r="3.6"/><path d="M5.7 8.8 4.5 14.2 8 12.5l3.5 1.7-1.2-5.4"/><path d="M8 4.4v3.2"/></svg></span><span class="nav-label" data-i18n="nav.milestones"></span></button>
         <button class="nav-item" data-page="report" data-i18n-title="nav.report" title=""><span class="nav-pill"></span><span class="icon">&#xE9F9;</span><span class="nav-label" data-i18n="nav.report"></span></button>
       </div>
       <div class="nav-items nav-bottom">
@@ -298,7 +299,6 @@
             <button class="tab" role="tab" data-tab="articles" id="tab-articles" aria-controls="anTab-articles" data-i18n="an.tab_articles"></button>
             <button class="tab" role="tab" data-tab="indices" id="tab-indices" aria-controls="anTab-indices" data-i18n="an.tab_indices"></button>
             <button class="tab" role="tab" data-tab="citers" id="tab-citers" aria-controls="anTab-citers" data-i18n="an.tab_citers"></button>
-            <button class="tab" role="tab" data-tab="milestones" id="tab-milestones" aria-controls="anTab-milestones" data-i18n="an.tab_milestones"></button>
           </div>
 
           <div class="an-tab" id="anTab-trend" role="tabpanel" aria-labelledby="tab-trend" hidden>
@@ -463,15 +463,19 @@
             <div id="ciMsg" class="card empty ci-msg" hidden></div>
             <div id="ciSections" class="ci-sections"></div>
           </div>
+        </div>
+      </section>
 
-          <div class="an-tab ms-tab" id="anTab-milestones" role="tabpanel" aria-labelledby="tab-milestones" hidden>
-            <div id="msGroups" class="ms-groups"></div>
-            <details class="card ms-criteria" id="msCriteria">
-              <summary class="body-strong" data-i18n="ms.criteria_title"></summary>
-              <p class="caption secondary" data-i18n="ms.criteria_note"></p>
-              <div id="msCriteriaBody"></div>
-            </details>
-          </div>
+      <section id="page-milestones" class="page" hidden>
+        <div class="ms-page">
+          <h2 class="subtitle ms-title" data-i18n="ms.page_title"></h2>
+          <p class="secondary ms-lead" data-i18n="ms.page_sub"></p>
+          <div id="msGroups" class="ms-groups"></div>
+          <details class="card ms-criteria" id="msCriteria">
+            <summary class="body-strong" data-i18n="ms.criteria_title"></summary>
+            <p class="caption secondary" data-i18n="ms.criteria_note"></p>
+            <div id="msCriteriaBody"></div>
+          </details>
         </div>
       </section>
 
@@ -865,6 +869,9 @@
       </div>
     </div>
   </div>
+  <div id="msDetail" class="modal" hidden>
+    <div class="modal-card ms-detail" id="msDetailCard" role="dialog" aria-modal="true" aria-labelledby="msDName"></div>
+  </div>
   <div id="doiDialog" class="modal" hidden>
     <form class="modal-card" id="doiForm" role="dialog" aria-modal="true" aria-labelledby="doiDlgTitle" autocomplete="off">
       <div class="modal-icon icon">&#xE71B;</div>
@@ -945,6 +952,7 @@
   <script src="citers-lib.js"></script>
   <script src="yearheat.js"></script>
   <script src="citers.js"></script>
+  <script src="badges.js"></script>
   <script src="milestones.js"></script>
   <script src="country-unlock.js"></script>
   <script src="app.js"></script>

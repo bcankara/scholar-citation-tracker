@@ -31,6 +31,8 @@ for (const g of ["day", "month", "year"]) for (const l of ["tr", "en"]) if (!dic
 const msKeys = ["first_citation", "independent_first", "citations", "h_index", "i10_index", "cited_articles", "countries", "continents", "institutions", "languages", "fields", "domains", "cited_in_review", "cited_in_book", "cited_in_thesis", "distinct_years", "long_lived", "early_echo"];
 for (const k of msKeys) for (const l of ["tr", "en"]) for (const p of ["ms.n_", "ms.t_", "ms.c_"]) if (!dict[l][p + k]) fail(`missing ${l} ${p}${k}`);
 for (const k of msKeys) for (const l of ["tr", "en"]) if (!dict[l]["ms.t_" + k + "_one"]) fail(`missing ${l} ms.t_${k}_one`);
+for (const k of ["nav.milestones", "ms.page_title", "ms.page_sub", "ms.not_yet", "ms.src_scholar", "ms.src_openalex_note", "ms.d_reached", "ms.d_not_reached", "ms.d_go", "ms.d_close"]) for (const l of ["tr", "en"]) if (!dict[l][k]) fail(`missing ${l} ${k}`);
+for (const k of ["an.tab_milestones", "ms.dots_label"]) for (const l of ["tr", "en"]) if (k in dict[l]) fail(`old Analysis-tab key still present: ${l} ${k}`);
 for (const c of ["start", "scholar", "reach", "fields", "time"]) for (const l of ["tr", "en"]) if (!dict[l]["ms.cat_" + c]) fail(`missing ${l} ms.cat_${c}`);
 // the catalogue of the UI lists the same milestones, in the same order, as the one in src-tauri/src/milestones.rs
 const msUi = fs.readFileSync(path.join(ui, "milestones.js"), "utf8");
