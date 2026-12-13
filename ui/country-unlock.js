@@ -92,7 +92,8 @@
     } catch { /* audio blocked or unavailable */ }
   }
 
-  function flyFlagToTarget(code, count, startRect, endRect, durationMs) {
+  /** A copy of the stage picture (`html`) travels along an arc to `endRect`. */
+  function flyToTarget(html, startRect, endRect, durationMs) {
     return new Promise((resolve) => {
       const clone = document.createElement("div");
       clone.className = "c-flying-flag";
@@ -100,7 +101,7 @@
       clone.style.top = `${startRect.top}px`;
       clone.style.width = `${startRect.width}px`;
       clone.style.height = `${startRect.height}px`;
-      clone.innerHTML = `${flagHtml(code, "flag-fill")}<span class="c-flying-pill">+${count}</span>`;
+      clone.innerHTML = html;
       document.body.appendChild(clone);
 
       const dx = (endRect.left + endRect.width / 2) - (startRect.left + startRect.width / 2);
@@ -135,6 +136,10 @@
     });
   }
 
+  /** One runner plays two kinds of arrivals on the same stage card: new countries (`run`) and new
+   *  milestones (`runMilestones`). They never play at the same time. `opts` holds the country callbacks;
+   *  `opts.milestone` the milestone ones (getName, getTierText, getDateLine, iconHtml, getTargetEl,
+   *  onPrepare, onReveal, onMarkSeen, onFinish). */
   function createRunner(opts) {
     let runId = 0;
     let active = false;
@@ -143,6 +148,7 @@
     let queue = [];
     let currentIdx = 0;
     let wired = false;
+    let current = null; // the ops of the run in progress
 
     const sleep = (ms, id) => new Promise((r) => setTimeout(() => r(runId === id), ms));
 
@@ -152,6 +158,49 @@
       }
       return runId === id;
     }
+
+    // what differs between the two kinds
+    const countryOps = {
+      kickerKey: "cu.kicker",
+      skipKey: "cu.skip",
+      barAlways: false,
+      card: "#countriesCard",
+      stageHtml: (c) => flagHtml(c.code, "flag-lg"),
+      flightHtml: (c) => `${flagHtml(c.code, "flag-fill")}<span class="c-flying-pill">+${c.count || 1}</span>`,
+      text: (c) => {
+        const n = c.count || 1;
+        const first = opts.formatDate(c.first_date, c.first_precision);
+        return {
+          name: opts.getCountryName(c.code),
+          delta: opts.t(n === 1 ? "cu.delta_1" : "cu.delta", { n: opts.formatNumber(n) }),
+          sub: [opts.t("panel.countries_first", { date: first }), c.first_institution].filter(Boolean).join(" · "),
+        };
+      },
+      prepare: (c) => opts.onPrepareTile(c.code),
+      target: (c) => opts.getTargetFlagEl(c.code),
+      reveal: (c) => opts.onRevealTile(c.code, true),
+      markSeen: (list) => opts.onMarkSeen(list.map((c) => c.code)),
+      finish: () => opts.onFinish(),
+      doneToast: (n) => opts.t("cu.done_toast", { n: opts.formatNumber(n) }),
+    };
+    const milestoneOps = () => {
+      const m = opts.milestone;
+      return {
+        kickerKey: "ms.kicker",
+        skipKey: "ms.skip",
+        barAlways: true,
+        card: "#milestonesCard",
+        stageHtml: (x) => `<span class="ms-stage-ico">${m.iconHtml(x)}</span>`,
+        flightHtml: (x) => `<span class="ms-stage-ico ms-fly">${m.iconHtml(x)}</span>`,
+        text: (x) => ({ name: m.getName(x), delta: m.getTierText(x), sub: m.getDateLine(x) }),
+        prepare: (x) => m.onPrepare(x),
+        target: (x) => m.getTargetEl(x),
+        reveal: (x) => m.onReveal(x),
+        markSeen: (list) => m.onMarkSeen(list),
+        finish: () => m.onFinish(),
+        doneToast: null,
+      };
+    };
 
     function hideStage() {
       const stage = $("#countryUnlockStage");
@@ -172,7 +221,7 @@
       cleanupClones();
     }
 
-    function showStage(country, stepText, isCascade, pct) {
+    function showStage(ops, item, stepText, isCascade, pct) {
       const stage = $("#countryUnlockStage");
       const stepEl = $("#cuStep");
       if (stepText) {
@@ -181,10 +230,13 @@
       } else {
         stepEl.hidden = true;
       }
+      $("#cuKicker").textContent = opts.t(ops.kickerKey);
+      $("#cuSkip span").textContent = opts.t(ops.skipKey);
 
       const wrap = $("#cuFlagWrap");
       wrap.classList.remove("c-flag-sheen");
-      wrap.innerHTML = flagHtml(country.code, "flag-lg");
+      wrap.classList.toggle("ms-stage", ops !== countryOps);
+      wrap.innerHTML = ops.stageHtml(item);
       void wrap.offsetWidth;
       wrap.classList.add("c-flag-sheen");
 
@@ -193,21 +245,18 @@
       void ring.offsetWidth;
       ring.style.animation = "";
 
-      $("#cuName").textContent = opts.getCountryName(country.code);
-      const n = country.count || 1;
-      $("#cuDelta").textContent = opts.t(n === 1 ? "cu.delta_1" : "cu.delta", { n: opts.formatNumber(n) });
-
-      const first = opts.formatDate(country.first_date, country.first_precision);
-      const subParts = [opts.t("panel.countries_first", { date: first }), country.first_institution].filter(Boolean);
-      $("#cuSub").textContent = subParts.join(" · ");
+      const text = ops.text(item);
+      $("#cuName").textContent = text.name;
+      $("#cuDelta").textContent = text.delta;
+      $("#cuSub").textContent = text.sub;
 
       const bar = $("#cuCascadeBar");
+      bar.hidden = !(isCascade || ops.barAlways);
+      $("#cuProgress").parentElement.hidden = !isCascade;
+      $("#cuPause").hidden = !isCascade;
       if (isCascade) {
-        bar.hidden = false;
         $("#cuProgress").style.width = `${pct}%`;
         $("#cuPause").textContent = opts.t(paused ? "cu.resume" : "cu.pause");
-      } else {
-        bar.hidden = true;
       }
 
       stage.hidden = false;
@@ -216,6 +265,7 @@
     async function skipAll() {
       if (!active) return;
       const id = ++runId;
+      const ops = current;
       paused = false;
       if (pauseResolver) { pauseResolver(); pauseResolver = null; }
       hideStage();
@@ -225,24 +275,22 @@
       queue = [];
       if (!remaining.length) {
         active = false;
-        opts.onFinish();
+        ops.finish();
         return;
       }
 
-      const codes = remaining.map((c) => c.code);
-      opts.onMarkSeen(codes);
+      ops.markSeen(remaining);
 
       for (let i = 0; i < remaining.length; i++) {
         if (runId !== id) return;
-        const c = remaining[i];
-        opts.onRevealTile(c.code, true);
+        ops.reveal(remaining[i]);
         playLandTick(opts.soundEnabled());
         await sleep(80, id);
       }
       if (runId === id) {
         active = false;
-        opts.onFinish();
-        opts.toast(opts.t("cu.done_toast", { n: opts.formatNumber(codes.length) }));
+        ops.finish();
+        if (ops.doneToast) opts.toast(ops.doneToast(remaining.length));
       }
     }
 
@@ -260,10 +308,11 @@
       $("#cuSkip").addEventListener("click", skipAll);
     }
 
-    async function run(items, isCascade) {
+    async function play(items, isCascade, ops) {
       if (!items || !items.length) return;
       wireOnce();
       const id = ++runId;
+      current = ops;
       active = true;
       paused = false;
       queue = [...items];
@@ -281,7 +330,7 @@
         const pct = Math.round(((i + 1) / total) * 100);
 
         playSparkleChime(i, opts.soundEnabled());
-        showStage(c, stepText, isCascade, pct);
+        showStage(ops, c, stepText, isCascade, pct);
 
         const holdMs = !isCascade
           ? (reduced ? 720 : 950)
@@ -294,16 +343,16 @@
 
         if (reduced) {
           hideStage();
-          opts.onRevealTile(c.code, true);
-          opts.onMarkSeen([c.code]);
+          ops.reveal(c);
+          ops.markSeen([c]);
           playLandTick(opts.soundEnabled());
           if (i < total - 1 && !(await sleep(140, id))) return;
           continue;
         }
 
-        opts.onPrepareTile(c.code);
+        ops.prepare(c);
 
-        const card = $("#countriesCard");
+        const card = $(ops.card);
         if (card) {
           const rect = card.getBoundingClientRect();
           if (rect.bottom > window.innerHeight || rect.top < 0) {
@@ -313,19 +362,19 @@
         }
 
         const startEl = $("#cuFlagWrap");
-        const endEl = opts.getTargetFlagEl(c.code);
+        const endEl = ops.target(c);
         const startRect = startEl ? startEl.getBoundingClientRect() : null;
         const endRect = endEl ? endEl.getBoundingClientRect() : null;
 
         hideStage();
         if (startRect && endRect && endRect.width > 0) {
           const flightMs = !isCascade ? 460 : (total > 20 ? 230 : i >= 8 ? 300 : 420);
-          await flyFlagToTarget(c.code, c.count || 1, startRect, endRect, flightMs);
+          await flyToTarget(ops.flightHtml(c), startRect, endRect, flightMs);
           if (runId !== id) return;
         }
 
-        opts.onRevealTile(c.code, true);
-        opts.onMarkSeen([c.code]);
+        ops.reveal(c);
+        ops.markSeen([c]);
         playLandTick(opts.soundEnabled());
 
         if (i < total - 1) {
@@ -338,9 +387,9 @@
         hideStage();
         queue = [];
         active = false;
-        opts.onFinish();
-        if (isCascade) {
-          opts.toast(opts.t("cu.done_toast", { n: opts.formatNumber(total) }));
+        ops.finish();
+        if (isCascade && ops.doneToast) {
+          opts.toast(ops.doneToast(total));
         }
       }
     }
@@ -348,7 +397,8 @@
     return {
       isActive: () => active,
       cancel,
-      run,
+      run: (items, isCascade) => play(items, isCascade, countryOps),
+      runMilestones: (items) => play(items, items.length > 1, milestoneOps()),
     };
   }
 

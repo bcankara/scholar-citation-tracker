@@ -18,7 +18,7 @@
   const saveExclude = (v) => { try { localStorage.setItem(LS_KEY, v ? "1" : "0"); } catch { /* private window */ } };
 
   let B = null; // bridge from app.js
-  const S = { article: "", exclude: readExclude(), data: null, key: "", seq: 0, titles: new Map(), disposers: [], active: false, error: "" };
+  const S = { article: "", exclude: readExclude(), data: null, key: "", seq: 0, titles: new Map(), disposers: [], active: false, error: "", focus: "" };
 
   const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -61,6 +61,8 @@
     load(f, key);
   }
   function invalidate() { S.key = ""; }
+  /** Asks for a card (`countries`, `institutions`, ...) to be scrolled to when the tab has drawn it. */
+  function focus(sec) { S.focus = SECTIONS.includes(sec) ? sec : ""; }
   function leave() { S.active = false; clearCharts(); }
 
   function clearCharts() {
@@ -281,6 +283,12 @@
     host.innerHTML = [buildCountries(d, jobs), buildInstitutions(d, jobs), buildVenues(d, jobs), buildOjp(d, jobs), buildFields(d, jobs), buildTypes(d), buildWho(d), buildInfluential(d)].join("");
     for (const j of jobs) { try { j(); } catch (e) { console.error(e); } }
     spy();
+    if (S.focus) {
+      // a link from outside (a milestone) asked for this card: scroll once the cards have their size
+      const sec = S.focus;
+      S.focus = "";
+      requestAnimationFrame(() => requestAnimationFrame(() => goTo(sec)));
+    }
   }
 
   // ------------------------------------------------------------ category index: scroll to a card, mark the one in view
@@ -334,5 +342,5 @@
     window.addEventListener("resize", () => { if (S.active) spy(); });
   }
 
-  window.Citers = { init, render, invalidate, leave, mountRange, filter: () => ({ article: S.article, excludeSelf: S.exclude }) };
+  window.Citers = { init, render, invalidate, leave, mountRange, focus, filter: () => ({ article: S.article, excludeSelf: S.exclude }) };
 })();

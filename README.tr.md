@@ -16,7 +16,7 @@ Arayüz **Türkçe** ve **İngilizce** olarak sunulur. İlk açılışta dil, i�
 - Yıl sonu tahmin aralığı ve hedefle birlikte kesintisiz eğilim çizgisi, en hızlı yükselen makaleler, zaman içinde h ve i10.
 - Atıf yapanların ülke (dünya haritası), kurum, yayın yeri ve yayıncı, alan, yayın türü, açık erişim ve dile göre çözümlemesi; kimlerin atıf yaptığı (öz, ortak yazar, dış) ve etkili atıflar.
 - Dergisi bilinen her atıf yapan yayının yanında 0-100 arası bir **OJP** dergi puanı (sıralanabilir; Analiz ve dışa aktarımlarda da yer alır), onu açıklayan bir Yardım sayfası ve bir Lisanslar ve emeği geçenler sayfası.
-- Bir **Yolculuk** sayfası: 1'den 10.000 atfa uzanan, elle çizilmiş bir takımada, mavi mürekkeple çizilen rotanız, her varış noktasında bir not kartı ve dümenle belirlenen yıllık hedef.
+- Sakin **Kilometre taşları**: atıf, h ve i10, ülke, kıta, kurum, alan, yayın türü ve zaman ölçülerinde 18 işaret; Panel kartında ve Analiz sekmesinde, her biri kanıtının tarihi ve kaynağıyla.
 - Atıf yapan yayınların süzülebilir listesi (başlık DOI/OpenAlex kaydına bağlanır); her makale ve her Scholar değişikliğinden o makalenin Scholar'daki atıf listesine bağlantı.
 - Seçilebilir grafiklerle PDF rapor, Excel dışa aktarma ve haftalık özet bildirimi.
 - Türkçe ve İngilizce arayüz, açık ve koyu tema, uygulama içi imzalı güncellemeler.
@@ -128,13 +128,11 @@ Her makale; geçmiş grafiği ve sayısındaki her değişiklik, eşleşen OpenA
 
 <img src="docs/images/tr-articles.png" alt="İlk makalenin açık olduğu Makaleler sayfası: geçmiş grafiği, değişiklik geçmişi, OpenAlex eşleşmesi ve atıf yapan yayınlar" width="100%">
 
-### Yolculuk
+### Kilometre taşları
 
-İlk atfınızdan 10.000'e uzanan, mürekkeple çizilmiş dört adalı bir harita. Rotanız güncel toplamınıza kadar mavi mürekkeple çizilir; her varış noktası (1, 5, 10, 25 ... 10.000) küçük bir işarettir. Ulaştığınız bir noktanın üzerine gelince, odaklanınca ya da tıklayınca not kartı açılır: oraya ulaştığınız tarih, önceki noktadan beri geçen gün ve o yerin temasına uygun kısa bir cümle. Bu yılın hedefi sol alttaki dümenle belirlenir ve haritada mavi bir flama olarak görünür. Tekerlek ya da +/- düğmeleri yakınlaştırır, sürükleme kaydırır, **Tamamı** dört adayı birden gösterir.
+Kilometre taşları, bir ölçü eşiğe ulaştığında bunu bir kez ve sessizce kaydeder: atıf, h ve i10, size kaç ülkeden, kıtadan, kurumdan, dilden ve alandan atıf geldiği, bir derleme, kitap ya da tezin size atıf yapıp yapmadığı ve çalışmanızın ne kadar süredir atıf aldığı. Panel en son üçünü gösterir; Analiz'in **Kilometre taşları** sekmesi kazanılanları kategoriye göre, kademe noktaları ve kanıtının tarihiyle (OpenAlex kayıtlarında ay, Scholar'da gözlendiği gün) listeler. Değer düşse de bir kilometre taşı geri alınmaz ve iki kez bildirilmez. Sıralama, seri ya da kalan sayacı yoktur.
 
-<img src="docs/images/tr-journey.png" alt="Yolculuk sayfası: mavi mürekkeple rota ve 150 atıf varış noktasının not kartı görünen ada görünümü" width="100%">
-
-<img src="docs/images/tr-journey-overview.png" alt="Yolculuk sayfası, tüm harita: dört ada, mavi renkle kat edilen rota ve öndeki sonraki varış noktası" width="100%">
+<!-- milestones screenshot -->
 
 ### Rapor (PDF) ve Excel
 
@@ -172,7 +170,7 @@ Pencerenin arka planı saydamdır (Windows 11'de Mica, macOS'te sistem saydamlı
 - Üst çubuktaki **Şimdi kontrol et** düğmesi Scholar profilinizi hemen okur (profili kontrol eder; uygulamayı güncellemez). Bildirim alanı / menü çubuğu öğesi de aynı adı taşır.
 - Atıf sayısı değiştiğinde veya yeni bir makale göründüğünde sistem bildirimi gösterir (ilk kayıtta bildirim yoktur). Scholar bazen atıfları kaldırır (ve sonra geri ekleyebilir): azalışlar tablolarda ve değişim geçmişinde kırmızı gösterilir; yalnızca azalış olan bir kontrol de bildirim üretir ("Atıf değişikliği: −1 (toplam 137)", her makale için bir satır: "Başlık −1"). Aynı kontrolde hem artış hem azalış varsa bildirim net değişimi, artan makaleleri ve ardından azalanları gösterir (en çok üç satır).
 - **Bildirim merkezi.** Üst çubukta durum etiketinin yanındaki zil, olanları yeniden eskiye ve güne göre gruplayarak listeler: makale başına Scholar değişiklikleri (artışlar ve azalışlar, yeni makaleler, yeni toplam), OpenAlex yenilemesinin bulduğu yeni atıf yapan yayınlar, uygulama güncellemesi, sağlık uyarısı ve dolan OpenAlex bütçesi. Bir rozet görmediklerinizi sayar; listeyi açmak okundu işaretler, **Tümünü temizle** boşaltır, **Esc** kapatır, bir öğe sizi makale satırına, Atıf yapanlar listesine ya da Ayarlar > Hakkında'ya götürür. Son 200 kayıt yerel veritabanında tutulur. Liste "Bildirimler" ayarından bağımsız olarak her zaman kayıt tutar; o ayar yalnızca sistem bildirimini yönetir.
-- **Yolculuk.** **Yolculuk** sayfası toplamınızı elle çizilmiş bir takımada haritasında gösterir: dört ada üzerinde 1'den 10.000 atfa. Kat ettiğiniz rota mavi mürekkeple çizilir; her varış noktasının, ulaşılan tarihi, önceki noktadan beri geçen günü ve temalı bir cümleyi içeren bir not kartı vardır. Yıllık hedef dümenle belirlenir (tekeri çevirin, fare tekerleğini ya da ok tuşlarını kullanın, ya da yazmak için çift tıklayın) ve haritada mavi bir flama olarak görünür. Fare tekerleği yakınlaştırır, sürükleme kaydırır, **Tamamı** her şeyi gösterir, Seyir defteri de toplamınızı, sıradaki durağı ve bu yılın artışını gösterir. Yeni bir varış noktasına ulaşmak bildirim merkezine bir kayıt ekler. Eski bildirimler ve hedef tahminleri olduğu gibi kalır.
+- **Kilometre taşları.** Analiz'in **Kilometre taşları** sekmesi ve Panel'deki aynı adlı kart, beş kategoride 18 kilometre taşı listeler: Başlangıç, Scholar göstergeleri, Erişim, Alanlar ve yayın türü, Zaman. Scholar göstergeleri (atıf, h, i10, atıf alan yayınlar, atıf alınan yıllar) Scholar profilinden gelir ve öz atıfları içerebilir; Erişim, Alanlar ve Zaman taşları OpenAlex kayıtlarını kullanır ve öz atıfları saymaz. İlk taramanın geçmişinizden bulduğu sessizce eklenir; sonradan ulaşılan bir kademe Panel'de kısa bir varış animasyonu oynatır (ses, ülke sesi ayarını izler; **Atla** ve azaltılmış hareket desteklenir) ve bildirim merkezine tek satır ekler. Bir kilometre taşına tıklamak dayandığı veriyi açar. Bildirim merkezindeki eski "{n} atıf" kayıtları kalır ve bu sekmeyi açar; eski Yolculuk sayfasının yıllık hedefi kalktı, Analiz > Eğilim'deki hedef durur.
 - **Geri düğmesi.** Başka bir sayfaya götüren bir bağlantı (Analiz kartlarındaki "listede gör", Panel'den Takvim'e ve Makaleler'e bağlantılar, Atıf yapanlar listesini açan etiketler ve bildirim öğeleri) hedef sayfanın en üstünde **← Geri: <önceki sayfa>** düğmesini gösterir. Sayfayı, Analiz sekmesini, dönemi ve süzgeçleri, kaydırma konumunu geri getirir. Farenin geri düğmesi ve Alt+Sol aynısını yapar; kenar çubuğundan bir tıklama baştan başlatır.
 - Başarısız denemeler 5 dakika arayla en fazla 3 kez daha tekrarlanır; her deneme "Kayıt günlüğü" sekmesinde görünür. Google isteği engellerse (HTTP 429 / 403, CAPTCHA sayfası) deneme "Engellendi" olarak kaydedilir ve uygulama bir sonraki döngüyü bekler.
 - Pencereyi kapatınca uygulama Windows'ta bildirim alanına (tray), macOS'te menü çubuğuna saklanır. Bu menüde "Paneli aç", "Şimdi kontrol et", "Veri klasörünü aç" ve "Çıkış" bulunur. Windows'ta simgeye sol tıklamak paneli açar, menü sağ düğmededir; macOS'te sol tıklamak menüyü açar, diğer bütün menü çubuğu simgelerinde olduğu gibi.
@@ -406,8 +404,6 @@ cargo tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json
 
 `node tools/check_i18n.js`, Türkçe ve İngilizce metinlerin eşleştiğini, arayüzün kullandığı her metnin bulunduğunu ve kısaltılmış dönem etiketlerinin (30G, 12A, 3Y) kalmadığını denetler.
 
-`python tools/gen_journey_map.py`, Yolculuk sayfasının zeminini (`ui/journey/map.svg`) belirleyici biçimde yeniden çizer; rota, varış noktası işaretleri ve flamalar çalışma anında `ui/journey.js` tarafından eklenir, bu yüzden betik yalnızca haritanın kendisi değiştiğinde gerekir.
-
 `node tools/check_ojp_contrast.js`, OJP rozetinin karşıtlığını (sayı ile zemin, 10 basamak, açık ve koyu tema, rapor) CSS dosyalarından yeniden hesaplar ve 4,5:1 altında hata verir.
 
 ```
@@ -444,7 +440,6 @@ Aynı liste uygulamanın içinde de vardır (Ayarlar > Hakkında > Lisanslar ve 
 - **OpenAlex** (https://openalex.org): atıf yapan yayınların künye bilgileri (dergi, yazar, kurum, ülke, alan). OpenAlex verisi CC0 ile kamuya açıktır.
 - **Opindx** (OJP puanları), aşağıya bakın.
 - **Natural Earth** (dünya haritası), aşağıya bakın.
-- **Yolculuk ses efektleri** (CC0, OpenGameArt üzerinden): Kenney "RPG Audio" ayak sesleri ([sayfa](https://opengameart.org/content/50-rpg-sound-effects)), qubodup / transitking "water waves" ([sayfa](https://opengameart.org/content/water-waves)) ve Spring Spring "pleasing bell sound effect" ([sayfa](https://opengameart.org/content/pleasing-bell-sound-effect)); `ui/journey/sounds/` içinde döngü yapılıp kırpıldı.
 
 ### Kitaplıklar, simge ve yazı tipleri
 

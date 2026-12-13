@@ -25,6 +25,7 @@
     analysis: null,
     recentAll: false,
     an: { range: "12m", from: "", to: "", tab: "calendar", gran: "month" },
+    ms: null, msHidden: new Set(), msChecking: false,
     cal: { month: "", sel: null, focus: "", source: "all", article: "", days: new Map(), key: "", detail: [], detailKey: "", shown: 120, year: null, yearDays: new Map(), yearKey: "", undatedOpen: false },
     sort: { key: "citations", dir: -1 },
     query: "",
@@ -152,7 +153,7 @@
     state.changes.clear();
     const jobs = [
       loadOverview(), loadSeries(), loadArticles(), loadLog(), loadBfInfo(), loadHealth(),
-      loadNext(), loadCiting(), loadDist(), loadRecent(), loadTrend(), loadVisit(), loadBudget(), loadPanelCountries(), journey.load(),
+      loadNext(), loadCiting(), loadDist(), loadRecent(), loadTrend(), loadVisit(), loadBudget(), loadPanelCountries(), loadMilestones(),
     ];
     if (state.page === "analysis" || state.page === "report" || state.analysis) jobs.push(loadAnalysis());
     if (state.page === "analysis") jobs.push(loadRisers());
@@ -186,7 +187,7 @@
     renderReportPage();
     renderReportPreview();
     renderNc();
-    journey.render();
+    renderMilestones();
     renderBack();
     state.open.forEach(drawDetail);
   }
@@ -422,7 +423,7 @@
     $("#emptyState").hidden = none || has || ov === null;
     $("#panelData").hidden = none || !has;
     renderVisit();
-    if (none || !has) { Charts.disposeIn($("#miniCard")); $("#countriesCard").hidden = true; return; }
+    if (none || !has) { Charts.disposeIn($("#miniCard")); $("#countriesCard").hidden = true; $("#milestonesCard").hidden = true; return; }
     const s = ov.snapshot;
     const d = ov.deltas;
     const z = { today: 0, d7: 0, d30: 0 };
@@ -437,18 +438,10 @@
     renderMini();
     renderRecent();
     renderPanelCountries();
+    renderMilestones();
   }
 
   const COUNTRIES_COLLAPSE = 24;
-  const journey = window.Journey.create({
-    invoke, t,
-    number: (n) => nf.format(n),
-    formatDate: (iso) => new Date(iso).toLocaleDateString(loc(), { day: "numeric", month: "short", year: "numeric" }),
-    lang: () => window.I18N.lang,
-    scope: () => JSON.stringify([state.settings?.profile_id, state.settings?.data_dir]),
-    isOpen: () => state.page === "journey",
-    onError: (error) => { console.error(error); toast(t("jr.save_error"), true); },
-  });
   const countryRunner = window.CountryUnlock.createRunner({
     getCountryName: (code) => window.COUNTRIES.name(code, window.I18N.lang),
     formatNumber: (n) => nf.format(n),
@@ -470,7 +463,18 @@
       }
       invoke("mark_countries_seen", { codes }).catch(() => {});
     },
-    onFinish: () => { maybePlayCountryUnlocks(); },
+    onFinish: () => { maybePlayCountryUnlocks(); maybePlayMilestones(); },
+    milestone: {
+      iconHtml: (m) => window.Milestones.iconHtml(m.key),
+      getName: (m) => window.Milestones.name(m.key),
+      getTierText: (m) => window.Milestones.tierText(m.key, m.tier, nf),
+      getDateLine: (m) => window.Milestones.dateLine(m),
+      onPrepare: () => {},
+      getTargetEl: (m) => $(`#msRecent [data-ms-id="${CSS.escape(m.key)}"] .ms-ico`),
+      onReveal: (m) => { state.msHidden.delete(m.key); renderMilestones(m.key); setTimeout(() => renderMilestones(), 1400); },
+      onMarkSeen: (list) => markMilestonesSeen(list),
+      onFinish: () => { maybePlayCountryUnlocks(); maybePlayMilestones(); },
+    },
   });
 
   async function loadPanelCountries() {
@@ -570,6 +574,95 @@
     } finally {
       state.countryUnlockChecking = false;
     }
+  }
+
+  // ------------------------------------------------------------ milestones
+  const MS_RECENT = 3;
+  const MS_PLAY_MAX = 3;
+
+  async function loadMilestones() {
+    const res = await safe(() => invoke("get_milestones"), null);
+    state.ms = res;
+    if (res && !countryRunner.isActive()) state.msHidden = new Set(res.pending.map((p) => p.key));
+    renderMilestones();
+    maybePlayMilestones();
+  }
+
+  /** The Panel card (the latest earned milestones) and the Analysis tab. `landedKey` marks the row that just arrived. */
+  function renderMilestones(landedKey = null) {
+    const M = window.Milestones;
+    const ms = state.ms;
+    const card = $("#milestonesCard");
+    const items = ms && !noProfile() && state.overview?.snapshot ? ms.items : [];
+    card.hidden = !items.length;
+    if (items.length) {
+      // a milestone that is about to arrive keeps its place free until the flight ends
+      const rows = M.latest(items, MS_RECENT).map((it) => {
+        const hide = state.msHidden.has(it.key);
+        const html = M.rowHtml(it, nf);
+        return hide ? html.replace('class="ms-row"', 'class="ms-row tile-pending"') : landedKey === it.key ? html.replace('class="ms-row"', 'class="ms-row tile-landed"') : html;
+      });
+      $("#msRecent").innerHTML = rows.join("");
+    }
+    if (state.page === "analysis" && state.an.tab === "milestones") renderMilestonesTab();
+  }
+
+  function renderMilestonesTab() {
+    const M = window.Milestones;
+    $("#msGroups").innerHTML = M.tabHtml(state.ms ? state.ms.items : [], nf);
+    $("#msCriteriaBody").innerHTML = M.criteriaHtml(nf);
+  }
+
+  function markMilestonesSeen(list) {
+    const profileId = state.settings?.profile_id;
+    if (!profileId || !list.length) return;
+    const refs = [];
+    for (const m of list) for (const tier of (m.tiers_unseen || [m.tier])) refs.push({ key: m.key, tier });
+    if (state.ms) {
+      const drop = new Set(refs.map((r) => r.key + ":" + r.tier));
+      state.ms.pending = state.ms.pending.filter((p) => !drop.has(p.key + ":" + p.tier));
+      for (const it of state.ms.items) if (drop.has(it.key + ":" + it.tier)) it.seen = true;
+    }
+    invoke("mark_milestones_seen", { profileId, items: refs }).catch(() => {});
+  }
+
+  /** Plays the milestones that are waiting: after the new countries, only while the Panel is open and the window seen. */
+  async function maybePlayMilestones() {
+    if (state.msChecking || countryRunner.isActive() || document.hidden || state.page !== "panel" || $("#panelData").hidden) return;
+    const pc = state.panelCountries;
+    if (pc?.pending?.some((code) => state.countryHidden.has(code))) return; // the countries go first
+    const groups = window.Milestones.playGroups(state.ms?.pending);
+    if (!groups.length) return;
+    state.msChecking = true;
+    try {
+      const visible = await safe(() => invoke("window_visible"), false);
+      if (!visible || document.hidden || state.page !== "panel" || $("#panelData").hidden || countryRunner.isActive()) return;
+      const now = window.Milestones.playGroups(state.ms?.pending);
+      if (!now.length) return;
+      const play = now.slice(0, MS_PLAY_MAX);
+      const rest = now.slice(MS_PLAY_MAX);
+      if (rest.length) {
+        // what does not play is only counted: shown at once and marked seen
+        for (const g of rest) state.msHidden.delete(g.key);
+        markMilestonesSeen(rest);
+        renderMilestones();
+        toast(t(rest.length === 1 ? "ms.more_toast_one" : "ms.more_toast", { n: nf.format(rest.length) }), false);
+      }
+      countryRunner.runMilestones(play);
+    } finally {
+      state.msChecking = false;
+    }
+  }
+
+  /** Opens the data a milestone rests on. */
+  function openMilestone(key) {
+    const to = window.Milestones.target(key);
+    if (to.page === "citing") { go(() => showCitingFor("")); return; }
+    go(() => {
+      state.an.tab = to.tab;
+      if (to.sec) window.Citers.focus(to.sec);
+      showPage("analysis");
+    });
   }
 
   function showCitingForCountry(code) {
@@ -1541,7 +1634,10 @@
     if (state.an.tab !== "citers") Citers.leave();
     if (state.an.tab !== "calendar") window.YearHeat.dispose($("#yearHeat"));
     if (!state.citingLoaded) loadCiting();
-    ({ trend: renderTrendTab, articles: renderArticlesTab, indices: renderIndicesTab, calendar: renderCalendarTab, citers: () => Citers.render() }[state.an.tab])();
+    const isMs = state.an.tab === "milestones";
+    $("#anRange").hidden = isMs; // a milestone has no period
+    if (isMs) $("#anCustom").hidden = true;
+    ({ trend: renderTrendTab, articles: renderArticlesTab, indices: renderIndicesTab, calendar: renderCalendarTab, citers: () => Citers.render(), milestones: renderMilestonesTab }[state.an.tab])();
   }
 
   // ---- trend tab
@@ -2613,7 +2709,6 @@
     if (prev !== name) {
       Charts.disposeIn($("#page-" + prev));
       if (prev === "panel") countryRunner.cancel();
-      if (prev === "journey") journey.leave();
     }
     if (name === "settings") loadBfInfo();
     if (name === "credits" && prev !== "credits") state.credFrom = prev === "help" ? "help" : "settings";
@@ -2622,13 +2717,12 @@
     hideTip();
     renderVisit();
     renderBudget();
-    if (name === "panel") { renderMini(); renderRecent(); renderPanelCountries(); maybePlayCountryUnlocks(); }
+    if (name === "panel") { renderMini(); renderRecent(); renderPanelCountries(); renderMilestones(); maybePlayCountryUnlocks(); maybePlayMilestones(); }
     if (name === "articles") loadArticles();
     if (name !== "articles") $("#doiBar").hidden = true;
     if (name === "log") loadLog();
     if (name === "citing") { loadCiting(); loadDist(); }
     if (name === "analysis") { renderAnalysis(); loadAnalysis(); loadRisers(); }
-    if (name === "journey") journey.open();
     if (name === "report") { renderReportPage(); renderReportPreview(); }
     if (name === "settings") { $("#infoBar").hidden = true; fillSettings(); loadKeyStatus(); }
     if (name === "help") renderHelp();
@@ -2638,7 +2732,7 @@
 
   // ------------------------------------------------------------ back navigation
   const NAV_MAX = 20;
-  const NAV_KEYS = { panel: "nav.panel", articles: "nav.articles", citing: "nav.citing", log: "nav.log", report: "nav.report", settings: "nav.settings", help: "nav.help", analysis: "nav.analysis", journey: "nav.journey" };
+  const NAV_KEYS = { panel: "nav.panel", articles: "nav.articles", citing: "nav.citing", log: "nav.log", report: "nav.report", settings: "nav.settings", help: "nav.help", analysis: "nav.analysis" };
   const navSig = () => state.page + (state.page === "analysis" ? ":" + state.an.tab : "");
   function navName(e) {
     const base = NAV_KEYS[e.page] ? t(NAV_KEYS[e.page]) : e.page;
@@ -2769,7 +2863,16 @@
       }
       case "goal": {
         const n = Number(d.threshold) || 0;
-        return { icon: NC_ICON.goal, title: t(n === 1 ? "nc.goal_one" : "nc.goal", { n: nf.format(n) }), sub: ((line) => (line.startsWith("jr.wp_note_") ? t("nc.goal_sub") : line))(t("jr.wp_note_" + n)), nav: "journey", lines: [] };
+        return { icon: NC_ICON.goal, title: t(n === 1 ? "nc.goal_one" : "nc.goal", { n: nf.format(n) }), sub: t("nc.goal_sub"), nav: "milestones", lines: [] };
+      }
+      case "milestone": {
+        const M = window.Milestones;
+        if (!M.CATALOG.some((x) => x.key === d.key)) return null;
+        return { icon: NC_ICON.goal, title: t("nc.ms"), sub: t("nc.ms_sub", { name: M.name(d.key), tier: M.tierText(d.key, Number(d.tier) || 0, nf) }), nav: "milestones", lines: [] };
+      }
+      case "milestone_initial": {
+        const n = Number(d.n) || 0;
+        return { icon: NC_ICON.goal, title: t(n === 1 ? "nc.ms_initial_one" : "nc.ms_initial", { n: nf.format(n) }), nav: "milestones", lines: [] };
       }
       case "update": return { icon: NC_ICON.update, title: t("nc.update", { version: d.version || "" }), sub: t("nc.update_sub"), nav: "update", lines: [] };
       case "health": return { icon: NC_ICON.health, warn: true, title: t("nc.health"), sub: t("nc.health_sub"), nav: "health", lines: [] };
@@ -2826,7 +2929,7 @@
       else if (what === "articles") showPage("articles");
       else if (what === "citing") showCitingFor(key || "");
       else if (what === "country") showCitingForCountry(key || "");
-      else if (what === "journey") showPage("journey");
+      else if (what === "milestones") openAnalysis("milestones");
       else if (what === "update") {
         showPage("settings");
         setTimeout(() => { const el = $("#aboutTitle"); if (el) el.scrollIntoView({ block: "center" }); }, 150);
@@ -3098,10 +3201,17 @@
       state.countrySelected = state.countrySelected === b.dataset.code ? null : b.dataset.code;
       renderPanelCountries();
     });
+    $("#msOpenAn").addEventListener("click", () => openAnalysis("milestones"));
+    for (const host of ["#msRecent", "#msGroups"]) {
+      $(host).addEventListener("click", (e) => {
+        const b = e.target.closest("[data-ms]");
+        if (b) openMilestone(b.dataset.ms);
+      });
+    }
     $("#cdViewCiting").addEventListener("click", () => { if (state.countrySelected) showCitingForCountry(state.countrySelected); });
     $("#cdClose").addEventListener("click", () => { state.countrySelected = null; renderPanelCountries(); });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) { maybePlayCountryUnlocks(); journey.play(); } });
-    window.addEventListener("focus", () => maybePlayCountryUnlocks());
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { maybePlayCountryUnlocks(); maybePlayMilestones(); } });
+    window.addEventListener("focus", () => { maybePlayCountryUnlocks(); maybePlayMilestones(); });
     $("#visitSummary").addEventListener("click", (e) => {
       const b = e.target.closest("[data-go]");
       if (!b) return;
@@ -3373,8 +3483,8 @@
       if (was && was !== "idle" && e.payload.state === "idle") loadHealth();
     });
     await listen("update-available", (e) => { state.update = e.payload; renderUpdate(); });
-    await listen("events-changed", loadEvents);
-    await listen("window-shown", () => { maybePlayCountryUnlocks(); journey.play(); });
+    await listen("events-changed", () => { loadEvents(); loadMilestones(); });
+    await listen("window-shown", () => { maybePlayCountryUnlocks(); maybePlayMilestones(); });
     await listen("update-progress", (e) => {
       const p = e.payload;
       if (p.done) { updateProgressUi(t("update.installing"), 100); return; }
@@ -3390,7 +3500,7 @@
     });
     await listen("backfill-updated", async () => {
       state.bf.clear();
-      const jobs = [loadBfInfo(), loadTrend(), loadCiting(), loadDist(), loadNext(), loadRecent(), loadArticles(), loadVisit(), loadPanelCountries()];
+      const jobs = [loadBfInfo(), loadTrend(), loadCiting(), loadDist(), loadNext(), loadRecent(), loadArticles(), loadVisit(), loadPanelCountries(), loadMilestones()];
       if (state.page === "analysis" || state.page === "report" || state.analysis) jobs.push(loadAnalysis());
       if (state.page === "analysis") jobs.push(loadRisers());
       await Promise.all(jobs);

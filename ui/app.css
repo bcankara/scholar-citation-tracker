@@ -1245,10 +1245,63 @@ button.nc-line { cursor: pointer; }
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
+/* ------------------------------------------------------------ milestones (Panel card, Analysis tab, arrival on the unlock stage) */
+.ms-panel { margin-bottom: 12px; }
+.ms-recent { display: flex; flex-direction: column; gap: 6px; }
+.ms-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 18px; }
+.ms-ico-sm { width: 30px; height: 30px; font-size: 16px; }
+.ms-svg { display: block; }
+.ms-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  width: 100%; padding: 8px 12px 8px 10px; border-radius: 6px; font: inherit; text-align: left; cursor: pointer;
+  background: var(--layer-alt); border: 1px solid var(--layer-stroke); color: var(--text);
+  transition: background 150ms var(--ease), border-color 150ms var(--ease);
+}
+.ms-row:hover, .ms-item:hover { background: var(--subtle-hover); border-color: var(--control-stroke-bottom); }
+.ms-row:focus-visible, .ms-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ms-row-tx { display: flex; flex-direction: column; min-width: 0; }
+.ms-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-tier { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ms-row .ms-date { text-align: right; white-space: nowrap; }
+.ms-row.tile-pending { opacity: 0; pointer-events: none; }
+.ms-row.tile-landed { animation: cTileSettle 620ms var(--ease) both; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.ms-groups { display: flex; flex-direction: column; gap: 4px; }
+.ms-cat { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; font-size: 14px; }
+.ms-cat-ico { font-size: 16px; color: var(--accent); }
+.ms-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.ms-item {
+  display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 8px; font: inherit; text-align: left; cursor: pointer;
+  background: var(--layer); border: 1px solid var(--layer-stroke); box-shadow: var(--shadow); color: var(--text);
+  transition: background 150ms var(--ease), border-color 150ms var(--ease);
+}
+.ms-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ms-item .ms-tier { font-size: 13px; }
+.ms-dots { display: inline-flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 2px; }
+.ms-dot { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--text-3); }
+.ms-dot.on { background: var(--accent); border-color: var(--accent); }
+.ms-empty { margin-top: 12px; }
+.ms-criteria { margin-top: 18px; padding: 10px 16px; }
+.ms-criteria summary { cursor: pointer; padding: 4px 0; }
+.ms-criteria > p { margin: 6px 0 4px; }
+.ms-crit-group { margin-top: 12px; }
+.ms-crit-cat { margin-bottom: 4px; }
+.ms-crit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ms-crit li { display: grid; grid-template-columns: 170px minmax(0, 1fr); column-gap: 12px; row-gap: 2px; }
+.ms-crit-name { font-weight: 600; grid-row: span 2; }
+.ms-crit-tiers { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .ms-crit li { grid-template-columns: 1fr; } .ms-crit-name { grid-row: auto; } }
+
+.c-flag-stage-box.ms-stage { border-radius: 50%; overflow: visible; }
+.ms-stage-ico { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 30px; box-shadow: inset 0 0 0 1px var(--accent-soft); }
+.ms-stage-ico.ms-fly { width: 100%; height: 100%; box-sizing: border-box; background: var(--pop-bg); border: 1px solid var(--accent); }
+.ms-stage-ico.ms-fly .ms-svg { width: 55%; height: 55%; }
+.c-flag-stage-box.ms-stage.c-flag-sheen::after { display: none; }
+
 .nc-flag { margin-top: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .c-badge.tile-landed, .c-unlock-card, .c-flag-ring, .c-flag-stage-box.c-flag-sheen::after {
+  .c-badge.tile-landed, .ms-row.tile-landed, .c-unlock-card, .c-flag-ring, .c-flag-stage-box.c-flag-sheen::after {
     animation: none !important;
   }
 }
