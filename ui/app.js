@@ -202,6 +202,11 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
   }
 
+  /** Opens an allowed link in the browser; a refusal (link not on the allow list) is shown, not swallowed. */
+  async function openLink(url) {
+    try { await invoke("open_url", { url }); } catch (e) { console.error(e); toast(String(e), true); }
+  }
+
   function renderHealth() {
     const h = state.health;
     const show = !noProfile() && !!h?.unhealthy;
@@ -453,7 +458,7 @@
     getCountryName: (code) => window.COUNTRIES.name(code, window.I18N.lang),
     formatNumber: (n) => nf.format(n),
     formatDate: (date, prec) => fmtCitingDate(date, prec),
-    soundEnabled: () => state.settings?.country_sound !== false,
+    soundEnabled: () => state.settings?.country_sound === true,
     t: (k, p) => t(k, p),
     toast: (m) => toast(m, false),
     onPrepareTile: (code) => renderPanelCountries(code, null),
@@ -692,6 +697,10 @@
   /** "Scholar 59 · identified 40 · not yet identified 19" with a thin two-part bar (only once citing works exist). */
   function idLine(a) {
     if (!state.articles.some((x) => x.identified > 0)) return "";
+    // OpenAlex can know more citing works than Scholar counts (different coverage): no bar, no "0 unidentified".
+    if (a.identified > a.citations) {
+      return `<div class="idbar-line"><span class="idbar-text">${esc(t("gap.line_more", { s: nf.format(a.citations), i: nf.format(a.identified) }))}</span></div>`;
+    }
     const unidentified = Math.max(0, a.citations - a.identified);
     const pct = a.citations > 0 ? Math.min(100, Math.round((a.identified / a.citations) * 100)) : 0;
     return `<div class="idbar-line"><span class="idbar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="idbar-text">${esc(t("gap.line", { s: nf.format(a.citations), i: nf.format(a.identified), u: nf.format(unidentified) }))}</span></div>`;
@@ -1276,7 +1285,7 @@
     $("#setAutostart").checked = s.autostart;
     $("#setNotify").checked = s.notify;
     $("#setWeekly").checked = s.weekly_summary !== false;
-    $("#setCountrySound").checked = s.country_sound !== false;
+    $("#setCountrySound").checked = s.country_sound === true;
     $("#setAutoUpdate").checked = s.auto_update !== false;
     $("#setDirText").textContent = state.dirPending ?? s.data_dir;
   }
@@ -3177,7 +3186,7 @@
     clearFilter($("#citingChips"), state.cw, "cw");
     $("#page-analysis").addEventListener("click", (e) => {
       const link = e.target.closest("a[data-url]");
-      if (link) { e.preventDefault(); safe(() => invoke("open_url", { url: link.dataset.url })); return; }
+      if (link) { e.preventDefault(); openLink(link.dataset.url); return; }
       const art = e.target.closest("a[data-open-article]");
       if (art) { e.preventDefault(); openArticle(art.dataset.openArticle); }
     });
@@ -3214,7 +3223,7 @@
         else if (act.dataset.act === "reject") rejectMatch(k);
         else if (act.dataset.act === "reset") resetOverride(k);
         else if (act.dataset.act === "allciting") showCitingFor(k);
-        else if (act.dataset.act === "scholar") safe(() => invoke("open_url", { url: scholarUrl(act.dataset.cites) }));
+        else if (act.dataset.act === "scholar") openLink(scholarUrl(act.dataset.cites));
         else if (act.dataset.act === "morechanges") {
           if (state.changesAll.has(k)) state.changesAll.delete(k); else state.changesAll.add(k);
           drawDetail(k);
@@ -3224,7 +3233,7 @@
       const link = e.target.closest("a[data-url]");
       if (link) {
         e.preventDefault();
-        safe(() => invoke("open_url", { url: link.dataset.url }));
+        openLink(link.dataset.url);
         return;
       }
       const row = e.target.closest("tr.row");
@@ -3279,7 +3288,7 @@
     $("#credRustSearch").addEventListener("input", renderCredRust);
     $("#page-credits").addEventListener("click", (e) => {
       const link = e.target.closest("a[data-url]");
-      if (link) { e.preventDefault(); safe(() => invoke("open_url", { url: link.dataset.url })); return; }
+      if (link) { e.preventDefault(); openLink(link.dataset.url); return; }
       const lic = e.target.closest("button[data-lic]");
       if (lic) { openLicense(lic.dataset.lic, lic); return; }
       const cr = e.target.closest("button[data-crate]");
@@ -3299,13 +3308,13 @@
     });
     $("#page-help").addEventListener("click", (e) => {
       const link = e.target.closest("a[data-url]");
-      if (link) { e.preventDefault(); safe(() => invoke("open_url", { url: link.dataset.url })); }
+      if (link) { e.preventDefault(); openLink(link.dataset.url); }
     });
     $("#citingBody").addEventListener("click", (e) => {
       const link = e.target.closest("a[data-url]");
       if (!link) return;
       e.preventDefault();
-      safe(() => invoke("open_url", { url: link.dataset.url }));
+      openLink(link.dataset.url);
     });
     // report
     $$("#repPresets button").forEach((b) => b.addEventListener("click", () => setReportRange(b.dataset.preset)));
@@ -3323,7 +3332,7 @@
       const link = e.target.closest("a[data-url]");
       if (!link) return;
       e.preventDefault();
-      safe(() => invoke("open_url", { url: link.dataset.url }));
+      openLink(link.dataset.url);
     });
     $$("[data-export]").forEach((b) => b.addEventListener("click", () => exportCsv(b.dataset.export)));
     // charts follow the colour theme (Settings, or the OS in "system"); their size follows their box (ResizeObserver in charts.js)
@@ -3342,11 +3351,11 @@
     const a = e.target.closest("[data-act]");
     if (!a) {
       const link = e.target.closest("a[data-url]");
-      if (link) { e.preventDefault(); safe(() => invoke("open_url", { url: link.dataset.url })); }
+      if (link) { e.preventDefault(); openLink(link.dataset.url); }
       return;
     }
     e.preventDefault();
-    if (a.dataset.act === "scholar") safe(() => invoke("open_url", { url: scholarUrl(a.dataset.cites) }));
+    if (a.dataset.act === "scholar") openLink(scholarUrl(a.dataset.cites));
     else if (a.dataset.act === "missing-doi") { closeScan(); showMissingDoi(); }
   }
 

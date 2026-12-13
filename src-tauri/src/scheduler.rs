@@ -357,11 +357,12 @@ async fn attempt(app: &AppHandle, sh: &Shared) -> Result<String, (&'static str, 
     }
     // Historical backfill runs on its own task; nothing it does can fail this attempt.
     crate::backfill::kick_after_snapshot(app);
-    Ok(i18n::trf(
-        &lang,
-        "log.ok",
-        &[&stored.total.to_string(), &stored.articles.to_string()],
-    ))
+    let mut msg = i18n::trf(&lang, "log.ok", &[&stored.total.to_string(), &stored.articles.to_string()]);
+    if scholar::hit_article_limit(stored.articles) {
+        msg.push_str(". ");
+        msg.push_str(i18n::tr(&lang, "log.limit_note"));
+    }
+    Ok(msg)
 }
 
 /// Waits until `deadline` using short wall-clock checks. A manual trigger ends the wait early.

@@ -2379,7 +2379,7 @@ pub fn start_as(app: &AppHandle, sh: &Arc<Shared>, mode: Mode, user: bool) -> St
         let stores_citing = !matches!(mode, Mode::Article(_));
         let is_refresh = mode == Mode::Refresh;
         let before_countries = if stores_citing {
-            db::open(&path).and_then(|c| db::distinct_country_codes(&c)).unwrap_or_default()
+            db::open(&path).and_then(|c| db::distinct_country_codes(&c, &settings.orcid, Local::now().year())).unwrap_or_default()
         } else {
             HashSet::new()
         };
@@ -2440,9 +2440,10 @@ pub fn start_as(app: &AppHandle, sh: &Arc<Shared>, mode: Mode, user: bool) -> St
                 if stores_citing {
                     let (ev_app, ev_path) = (app.clone(), path.clone());
                     let before = before_countries.clone();
+                    let orcid = settings.orcid.clone();
                     let _ = tauri::async_runtime::spawn_blocking(move || {
                         if let Ok(conn) = db::open(&ev_path) {
-                            if let Ok(panel) = db::panel_countries(&conn, Local::now().year()) {
+                            if let Ok(panel) = db::panel_countries(&conn, &orcid, Local::now().year()) {
                                 for c in panel.countries {
                                     if !before.contains(&c.code) {
                                         let data = serde_json::json!({

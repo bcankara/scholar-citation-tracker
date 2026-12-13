@@ -229,7 +229,7 @@
     const rows = inf.items.map((x) => {
       const art = x.articles[0] || "";
       const more = x.articles.length > 1 ? ` <span class="secondary">+${x.articles.length - 1}</span>` : "";
-      return `<tr><td class="ci-t-title"><a href="#" class="title-link" data-url="${esc(x.url || (x.doi ? "https://doi.org/" + x.doi : ""))}" title="${esc(x.title)}">${esc(trunc(x.title || "—", 80))}</a></td>
+      return `<tr><td class="ci-t-title"><a href="#" class="title-link" data-url="${esc(x.doi ? "https://doi.org/" + encodeURI(x.doi) : "https://openalex.org/" + x.citing_id)}" title="${esc(x.title)}">${esc(trunc(x.title || "—", 80))}</a></td>
         <td class="ci-t-venue" title="${esc(x.venue)}">${esc(x.venue ? trunc(x.venue, 36) : "—")}</td><td class="num ci-t-year">${esc(x.year || "—")}</td>
         <td title="${esc(x.articles.join(" · "))}">${esc(trunc(art, 40))}${more}</td><td class="num"><b>${nfmt(x.cited_by)}</b></td></tr>`;
     }).join("");

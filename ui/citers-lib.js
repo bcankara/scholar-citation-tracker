@@ -576,9 +576,9 @@
       const t = I.t, v = ojp.vars();
       if (!row) return [];
       if (row.ojp_state === "ranked" && row.ojp != null) {
-        return [t("ojp.tip_score", { score: row.ojp }), t("ojp.tip_field", { field: fieldName(row.ojp_field), n: nfmt(row.ojp_n || 0) }), t("ojp.tip_rank", v), t("ojp.tip_not")];
+        return [t("ojp.tip_score", { score: row.ojp }), t("ojp.tip_field", { field: fieldName(row.ojp_field), n: nfmt(row.ojp_n || 0) }), t("ojp.tip_rank", v), t("ojp.tip_not"), t("ojp.tip_scope", v)];
       }
-      if (["few", "unscored", "absent"].includes(row.ojp_state)) return [t("ojp.none_" + row.ojp_state, v), t("ojp.tip_not")];
+      if (["few", "unscored", "absent"].includes(row.ojp_state)) return [t("ojp.none_" + row.ojp_state, v), t("ojp.tip_not"), t("ojp.tip_scope", v)];
       return [];
     },
     tip: (row) => ojp.lines(row).join("\n"),

@@ -684,6 +684,22 @@ async fn save_settings(
         // The user chooses again (in the dialog that follows) whether to look up the history.
         new.backfill_enabled = false;
     }
+    // Profile and folder changed together: the target folder may already hold a database. Data
+    // that belongs to the new profile is kept (clearing it would destroy it without a warning);
+    // data of another profile stops the save before anything is touched.
+    let mut needs_clear = needs_clear;
+    if needs_clear && new.data_dir != old.data_dir {
+        let (dir, pid) = (new.data_path(), new.profile_id.clone());
+        let found = tauri::async_runtime::spawn_blocking(move || db::target_dir_data(&dir, &pid))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| i18n::trf(&lang, "save.err_dir", &[&format!("{e:#}")]))?;
+        match found {
+            db::TargetData::OtherProfile => return Err(m("save.err_dir_other_profile")),
+            db::TargetData::OnlyProfile => needs_clear = false,
+            db::TargetData::Empty => {}
+        }
+    }
     let mut notes: Vec<String> = Vec::new();
 
     if new.data_dir != old.data_dir {
@@ -776,7 +792,7 @@ fn open_data_folder(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()>
 /// Pages the app may open in the default browser. The app itself never fetches any of them;
 /// in particular Scholar's cited-by search is only opened for the user.
 fn url_allowed(url: &str) -> bool {
-    const ALLOWED: [&str; 11] = [
+    const ALLOWED: [&str; 12] = [
         "https://github.com/bcankara/scholar-citation-tracker",
         "https://scholar.google.com/citations",
         "https://scholar.google.com/scholar",
@@ -789,6 +805,7 @@ fn url_allowed(url: &str) -> bool {
         // Repositories of the Rust libraries listed on the Credits page.
         "https://github.com/",
         "https://gitlab.com/",
+        "https://codeberg.org/",
     ];
     // Windows' Installed apps page, for the "Uninstall..." button (the app never uninstalls itself).
     const EXACT: [&str; 1] = ["ms-settings:appsfeatures"];
@@ -866,7 +883,8 @@ async fn get_citing_works(state: State<'_, AppState>) -> CmdResult<Vec<db::Citin
 #[tauri::command]
 async fn get_panel_countries(state: State<'_, AppState>) -> CmdResult<db::PanelCountries> {
     let year = Local::now().year();
-    with_db(&state, move |conn| db::panel_countries(conn, year)).await
+    let orcid = lock(&state.settings).orcid.clone();
+    with_db(&state, move |conn| db::panel_countries(conn, &orcid, year)).await
 }
 
 #[tauri::command]
@@ -1592,6 +1610,8 @@ mod tests {
         assert!(url_allowed("https://creativecommons.org/licenses/by/4.0/"));
         assert!(url_allowed("https://www.sqlite.org/copyright.html"));
         assert!(url_allowed("https://github.com/serde-rs/serde"));
+        assert!(url_allowed("https://codeberg.org/some/repo"));
+        assert!(!url_allowed("https://codeberg.org.evil.example/"));
         assert!(!url_allowed("https://creativecommons.org/"));
         assert!(!url_allowed("https://scholar.google.com/"));
         assert!(!url_allowed("http://scholar.google.com/scholar?x=1"));

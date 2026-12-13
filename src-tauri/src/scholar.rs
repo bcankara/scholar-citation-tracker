@@ -12,7 +12,12 @@ use crate::i18n;
 
 pub const BASE_URL: &str = "https://scholar.google.com";
 pub const PAGE_SIZE: usize = 100;
-pub const MAX_PAGES: usize = 10;
+pub const MAX_PAGES: usize = 20;
+
+/// True when the fetch stopped at the page limit: the profile may hold more articles than were read.
+pub fn hit_article_limit(articles: usize) -> bool {
+    articles >= MAX_PAGES * PAGE_SIZE
+}
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
@@ -530,6 +535,13 @@ pub async fn fetch_profile(profile_id: &str) -> Result<ProfileData, FetchError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_limit_is_two_thousand_articles() {
+        assert_eq!(MAX_PAGES * PAGE_SIZE, 2000);
+        assert!(!hit_article_limit(1999));
+        assert!(hit_article_limit(2000));
+    }
 
     /// Hand-written page that mirrors the structure of a real profile page
     /// (same ids and classes). Names and titles are made up.

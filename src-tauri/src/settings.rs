@@ -61,7 +61,7 @@ impl Default for Settings {
             orcid: String::new(),
             auto_update: true,
             weekly_summary: true,
-            country_sound: true,
+            country_sound: false,
         }
     }
 }
@@ -263,14 +263,14 @@ mod tests {
     }
 
     #[test]
-    fn country_sound_defaults_to_on_and_roundtrips() {
-        assert!(Settings::default().country_sound);
+    fn country_sound_defaults_to_off_and_roundtrips() {
+        assert!(!Settings::default().country_sound);
         let old: Settings = serde_json::from_str("{\"profile_id\":\"AbC\"}").expect("parse");
-        assert!(old.country_sound);
-        let off: Settings = serde_json::from_str("{\"country_sound\":false}").expect("parse");
-        assert!(!off.country_sound);
-        let json = serde_json::to_string(&off).expect("ser");
-        assert!(!serde_json::from_str::<Settings>(&json).expect("de").country_sound);
+        assert!(!old.country_sound);
+        let on: Settings = serde_json::from_str("{\"country_sound\":true}").expect("parse");
+        assert!(on.country_sound);
+        let json = serde_json::to_string(&on).expect("ser");
+        assert!(serde_json::from_str::<Settings>(&json).expect("de").country_sound);
     }
 
     #[test]
