@@ -758,8 +758,8 @@ pub fn merge_recent(changes: Vec<db::ScholarChange>, citing: Vec<db::CitingRow>,
                 citing_title: c.title,
                 venue: c.venue,
                 source: c.source,
+                url: db::work_url(&c.doi, &c.citing_id),
                 doi: c.doi,
-                url: c.url,
                 citing_id: c.citing_id,
                 ..RecentItem::default()
             },
@@ -1369,7 +1369,7 @@ fn oa_work(r: &db::CitingRow, all: &[&db::CitingRow]) -> OaWork {
         title: r.title.clone(),
         venue: r.venue.clone(),
         doi: r.doi.clone(),
-        url: r.url.clone(),
+        url: db::work_url(&r.doi, &r.citing_id),
         date: r.date.clone(),
         articles: all.iter().map(|x| ArtRef { key: x.article_key.clone(), title: x.article_title.clone() }).collect(),
     }

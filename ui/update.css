@@ -11,3 +11,22 @@
 .upd-progress { flex: none; display: flex; flex-direction: column; gap: 6px; }
 .upd-error { color: var(--neg); background: var(--neg-bg); border-radius: 4px; padding: 8px; user-select: text; word-break: break-word; max-height: 96px; overflow: auto; flex: none; }
 .upd-actions { margin-top: auto; display: flex; justify-content: flex-end; gap: 8px; }
+
+/* The block notice window (blocked.html), 480x430: the text must fit without scrolling. */
+.blk { padding: 16px 20px; gap: 10px; }
+/* only the opened technical detail can make this part scroll */
+.blk-main { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+#blkAdvice { display: flex; flex-direction: column; gap: 10px; }
+#blkAdvice[hidden] { display: none; }
+.blk .upd-logo { width: 36px; height: 36px; }
+.blk-title { margin: 0; font: 600 16px/21px var(--font-display); }
+.blk-text, .blk-list { margin: 0; font-size: 13px; line-height: 18px; }
+.blk-h { margin: 0 0 2px; font-size: 13px; line-height: 18px; font-weight: 600; }
+.blk-list { padding-left: 18px; }
+.blk .caption { margin: 0; }
+.blk-details summary { cursor: pointer; }
+.blk-details div { margin-top: 4px; user-select: text; word-break: break-word; }
+.blk-state { flex: none; }
+.blk-state.ok { color: var(--pos); }
+.blk-state.bad { color: var(--neg); }
+.blk [aria-disabled="true"] { opacity: .5; cursor: default; }

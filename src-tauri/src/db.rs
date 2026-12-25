@@ -102,6 +102,11 @@ CREATE TABLE IF NOT EXISTS backfill_citations(
     cited_by INTEGER,
     enriched INTEGER NOT NULL DEFAULT 0,
     source_id TEXT NOT NULL DEFAULT '',
+    dup_of TEXT NOT NULL DEFAULT '',
+    volume TEXT NOT NULL DEFAULT '',
+    issue TEXT NOT NULL DEFAULT '',
+    first_page TEXT NOT NULL DEFAULT '',
+    last_page TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(article_key, citing_id)
 );
 CREATE INDEX IF NOT EXISTS idx_backfill_date ON backfill_citations(citing_date);
@@ -186,9 +191,12 @@ pub fn open(path: &Path) -> Result<Connection> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("could not create folder: {}", parent.display()))?;
     }
-    let conn = Connection::open(path)
+    let mut conn = Connection::open(path)
         .with_context(|| format!("could not open database: {}", path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    // Our transactions read first and write later. A deferred one fails at once ("database is
+    // locked", without waiting) when another connection wrote in between; this one waits its turn.
+    conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.execute_batch(SCHEMA)?;
@@ -198,7 +206,7 @@ pub fn open(path: &Path) -> Result<Connection> {
 
 /// Columns added after a table first existed: (table, column, definition). Databases created
 /// with the older column set get them here (idempotent: a column is only added when missing).
-const EXTRA_COLUMNS: [(&str, &str, &str); 23] = [
+const EXTRA_COLUMNS: [(&str, &str, &str); 28] = [
     ("backfill_citations", "venue", "TEXT NOT NULL DEFAULT ''"),
     ("backfill_citations", "doi", "TEXT NOT NULL DEFAULT ''"),
     ("backfill_citations", "url", "TEXT NOT NULL DEFAULT ''"),
@@ -233,7 +241,36 @@ const EXTRA_COLUMNS: [(&str, &str, &str); 23] = [
     // (NULL for rows written before). The daily refresh retries an unmatched article when this
     // count has grown.
     ("article_matches", "tried_count", "INTEGER"),
+    // 2.3.0: the citing id of the canonical record when this one is a duplicate of it (see `upkeep`).
+    ("backfill_citations", "dup_of", "TEXT NOT NULL DEFAULT ''"),
+    // 2.3.0: where the citing work was printed (citation file). Adding `volume` to a table that
+    // holds rows of matched articles marks them as not enriched, once, so they are read again.
+    ("backfill_citations", "volume", "TEXT NOT NULL DEFAULT ''"),
+    ("backfill_citations", "issue", "TEXT NOT NULL DEFAULT ''"),
+    ("backfill_citations", "first_page", "TEXT NOT NULL DEFAULT ''"),
+    ("backfill_citations", "last_page", "TEXT NOT NULL DEFAULT ''"),
 ];
+
+/// What the user typed into the citation file: per row, and the index of each journal.
+const CITATION_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS citation_marks(
+    article_key TEXT NOT NULL,
+    citing_id TEXT NOT NULL,
+    include INTEGER,
+    self_override INTEGER,
+    evidence INTEGER NOT NULL DEFAULT 0,
+    year_override INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(article_key, citing_id)
+);
+CREATE TABLE IF NOT EXISTS venue_index(
+    venue_id TEXT PRIMARY KEY,
+    venue_name TEXT NOT NULL DEFAULT '',
+    idx TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+";
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     for (table, col, def) in EXTRA_COLUMNS {
@@ -248,6 +285,20 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
             if table == "backfill_citations" && col == "topic_subfield" {
                 conn.execute("UPDATE backfill_citations SET enriched=0", [])?;
+            }
+            if table == "backfill_citations" && col == "volume" {
+                let matched: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='article_matches')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if matched {
+                    conn.execute(
+                        "UPDATE backfill_citations SET enriched=0 WHERE source<>'manual' AND article_key IN
+                           (SELECT article_key FROM article_matches WHERE source IS NOT NULL)",
+                        [],
+                    )?;
+                }
             }
         }
     }
@@ -267,6 +318,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         // 2.2.0: the milestone catalogue was renewed
         crate::milestones::migrate_v2(conn)?;
     }
+    conn.execute_batch(CITATION_TABLES)?;
+    // 2.3.0: the view all readers use, the duplicate marks and the repair of split articles
+    crate::upkeep::migrate(conn)?;
     Ok(())
 }
 
@@ -286,6 +340,8 @@ pub fn clear_all(conn: &mut Connection) -> Result<()> {
          DELETE FROM article_overrides;
          DELETE FROM milestones;
          DELETE FROM app_events;
+         DELETE FROM citation_marks;
+         DELETE FROM venue_index;
          DELETE FROM app_state;",
     )?;
     tx.commit()?;
@@ -293,7 +349,8 @@ pub fn clear_all(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-/// Deletes only the historical backfill data (matches, citing records, runs).
+/// Deletes only the historical backfill data (matches, citing records, runs). What the user
+/// entered (citations added by hand, marks, journal indexes) is not OpenAlex history and stays.
 /// `article_overrides` are kept on purpose: they are the user's own corrections (a DOI, or
 /// works that were ruled out), not computed data, so the next run must still honour them.
 /// Only `clear_all` (profile change) removes them.
@@ -301,10 +358,12 @@ pub fn clear_backfill(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(
         "DELETE FROM article_matches;
-         DELETE FROM backfill_citations;
+         DELETE FROM backfill_citations WHERE source<>'manual';
          DELETE FROM backfill_runs;
-         DELETE FROM app_state WHERE key IN ('last_citing_refresh','countries_seen');",
+         DELETE FROM app_state WHERE key IN ('last_citing_refresh','countries_seen') OR key LIKE 'shrunk:%';",
     )?;
+    // a kept row may have been marked as a duplicate of a removed one
+    crate::upkeep::mark_duplicates(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -352,6 +411,16 @@ pub fn insert_snapshot(
 ) -> Result<i64> {
     let when = ts(fetched_at);
     let tx = conn.transaction()?;
+    let previous: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM snapshots WHERE profile_id=?1 ORDER BY fetched_at DESC, id DESC LIMIT 1",
+            [profile_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(previous) = previous {
+        move_rekeyed(&tx, previous, data)?;
+    }
     let s = &data.stats;
     tx.execute(
         "INSERT INTO snapshots(fetched_at, profile_id, name, cit_all, cit_since, h_all, h_since, i10_all, i10_since, since_year)
@@ -387,6 +456,44 @@ pub fn insert_snapshot(
     }
     tx.commit()?;
     Ok(sid)
+}
+
+/// Google Scholar sometimes gives an entry a new id. An id that left the profile since the
+/// previous snapshot and a never seen one that is evidently the same entry are one article:
+/// the stored data moves to the new id before the snapshot is written.
+fn move_rekeyed(tx: &rusqlite::Transaction, previous: i64, data: &ProfileData) -> Result<()> {
+    use crate::upkeep::Entry;
+    let present: std::collections::HashSet<&str> = data.articles.iter().map(|a| a.key.as_str()).collect();
+    let gone: Vec<Entry> = {
+        let mut st = tx.prepare(
+            "SELECT a.article_key, a.title, a.year, a.cites_ids FROM article_citations c
+             JOIN articles a ON a.article_key=c.article_key WHERE c.snapshot_id=?1",
+        )?;
+        let rows = st.query_map([previous], |r| {
+            Ok(Entry::new(&r.get::<_, String>(0)?, &r.get::<_, String>(1)?, r.get(2)?, &r.get::<_, String>(3)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter(|e| !present.contains(e.key.as_str())).collect()
+    };
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let mut pairs = Vec::new();
+    let mut known = tx.prepare("SELECT EXISTS(SELECT 1 FROM articles WHERE article_key=?1)")?;
+    for a in &data.articles {
+        if known.query_row([&a.key], |r| r.get::<_, bool>(0))? {
+            continue;
+        }
+        let new = Entry::new(&a.key, &a.title, a.year.map(i64::from), &a.cites_ids);
+        pairs.extend(gone.iter().filter(|old| old.same(&new)).map(|old| (old.key.clone(), a.key.clone())));
+    }
+    let pairs = crate::upkeep::one_to_one(pairs);
+    for (old, new) in &pairs {
+        crate::upkeep::move_article(tx, old, new)?;
+    }
+    if !pairs.is_empty() {
+        crate::upkeep::mark_duplicates(tx)?;
+    }
+    Ok(())
 }
 
 pub fn latest_snapshot(conn: &Connection) -> Result<Option<Snapshot>> {
@@ -557,7 +664,7 @@ pub fn articles_overview(
                 COALESCE(NULLIF((SELECT doi FROM article_overrides WHERE article_key=a.article_key),''),
                          NULLIF((SELECT doi FROM article_matches WHERE article_key=a.article_key),'')),
                 a.cites_ids,
-                (SELECT COUNT(DISTINCT citing_id) FROM backfill_citations b WHERE b.article_key=a.article_key)
+                (SELECT COUNT(DISTINCT citing_id) FROM live_citations b WHERE b.article_key=a.article_key)
          FROM article_citations c JOIN articles a ON a.article_key=c.article_key
          WHERE c.snapshot_id=?1
          ORDER BY c.citations DESC, a.title ASC",
@@ -766,10 +873,14 @@ pub fn recent_log(conn: &Connection, limit: i64) -> Result<Vec<LogRow>> {
 
 /// Start time of the most recent cycle recorded in the log.
 pub fn last_cycle_start(conn: &Connection) -> Result<Option<DateTime<Utc>>> {
-    let s: Option<String> = conn
-        .query_row("SELECT MAX(cycle_started_at) FROM fetch_log", [], |r| r.get(0))
-        .optional()?
-        .flatten();
+    // entries from the future (the clock was wrong) count only when there is nothing else
+    let soon = ts(Utc::now() + Duration::minutes(crate::scheduler::CLOCK_SLACK_MINUTES));
+    let s: Option<String> = conn.query_row(
+        "SELECT COALESCE((SELECT MAX(cycle_started_at) FROM fetch_log WHERE cycle_started_at <= ?1),
+                         (SELECT MAX(cycle_started_at) FROM fetch_log))",
+        [soon],
+        |r| r.get(0),
+    )?;
     Ok(s.and_then(|s| parse_ts(&s)))
 }
 
@@ -956,6 +1067,11 @@ pub struct CitingRecord {
     pub cited_by: Option<i64>,
     /// OpenAlex source id of the venue (`S...`), empty when unknown.
     pub source_id: String,
+    /// OpenAlex `biblio`: where it was printed (each empty when unknown).
+    pub volume: String,
+    pub issue: String,
+    pub first_page: String,
+    pub last_page: String,
 }
 
 /// Inserts the citing rows of one article (the caller has removed the old ones).
@@ -965,8 +1081,10 @@ fn insert_citing_rows(tx: &rusqlite::Transaction, key: &str, source: &str, citin
            (article_key, source, citing_id, citing_title, citing_date, date_precision,
             venue, doi, url, authors, countries, issn_list,
             institutions, authorships, author_orcids, topic, topic_field, topic_domain, work_type,
-            language, oa_status, publisher, source_type, cited_by, enriched, source_id, topic_subfield)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,1,?25,?26)",
+            language, oa_status, publisher, source_type, cited_by, enriched, source_id, topic_subfield,
+            volume, issue, first_page, last_page)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,1,?25,?26,
+                 ?27,?28,?29,?30)",
     )?;
     for c in citing {
         ins.execute(params![
@@ -995,7 +1113,11 @@ fn insert_citing_rows(tx: &rusqlite::Transaction, key: &str, source: &str, citin
             c.source_type,
             c.cited_by,
             c.source_id,
-            c.topic_subfield
+            c.topic_subfield,
+            c.volume,
+            c.issue,
+            c.first_page,
+            c.last_page
         ])?;
     }
     Ok(())
@@ -1021,6 +1143,78 @@ fn new_citing(
     }
 }
 
+/// A row added by hand whose work OpenAlex now lists under another id (same DOI) gives way to
+/// that row, and its marks move there. Returns the ids that took over: they are not news.
+/// (The same id is simply replaced by the insert.)
+fn absorb_manual(tx: &rusqlite::Transaction, key: &str) -> Result<std::collections::HashSet<String>> {
+    let pairs: Vec<(String, String)> = {
+        let mut st = tx.prepare(
+            "SELECT m.citing_id, o.citing_id FROM backfill_citations m
+             JOIN backfill_citations o ON o.article_key=m.article_key AND o.source<>'manual' AND lower(o.doi)=lower(m.doi)
+             WHERE m.article_key=?1 AND m.source='manual' AND m.doi<>''",
+        )?;
+        let rows = st.query_map(params![key], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut taken = std::collections::HashSet::new();
+    for (old, new) in pairs {
+        crate::upkeep::move_mark(tx, key, &old, &new)?;
+        tx.execute("DELETE FROM backfill_citations WHERE article_key=?1 AND citing_id=?2 AND source='manual'", params![key, old])?;
+        taken.insert(new);
+    }
+    Ok(taken)
+}
+
+/// Stores one citation the user added by DOI. `false`: the article already has this work (then
+/// nothing is written).
+pub fn add_manual_citing(conn: &mut Connection, key: &str, citing: &CitingRecord) -> Result<bool> {
+    let tx = conn.transaction()?;
+    let have: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM backfill_citations WHERE article_key=?1 AND (citing_id=?2 OR dup_of=?2))",
+        params![key, citing.citing_id],
+        |r| r.get(0),
+    )?;
+    if have {
+        return Ok(false);
+    }
+    insert_citing_rows(&tx, key, "manual", std::slice::from_ref(citing))?;
+    crate::upkeep::mark_duplicates(&tx)?;
+    let twice: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM backfill_citations o JOIN backfill_citations n
+                         ON n.article_key=o.article_key AND n.citing_id=?2 AND o.citing_id<>n.citing_id
+                       WHERE o.article_key=?1
+                         AND (CASE WHEN o.dup_of='' THEN o.citing_id ELSE o.dup_of END)
+                           = (CASE WHEN n.dup_of='' THEN n.citing_id ELSE n.dup_of END))",
+        params![key, citing.citing_id],
+        |r| r.get(0),
+    )?;
+    if twice {
+        return Ok(false); // dropping the transaction rolls it back
+    }
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Removes a citation added by hand (`id` as the citation file shows it). `false`: there is none.
+pub fn remove_manual_citing(conn: &mut Connection, key: &str, id: &str) -> Result<bool> {
+    let tx = conn.transaction()?;
+    let n = tx.execute(
+        "DELETE FROM backfill_citations WHERE article_key=?1 AND source='manual' AND (citing_id=?2 OR dup_of=?2)",
+        params![key, id],
+    )?;
+    if n == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "DELETE FROM citation_marks WHERE article_key=?1 AND citing_id=?2 AND NOT EXISTS
+           (SELECT 1 FROM backfill_citations WHERE article_key=?1 AND (citing_id=?2 OR dup_of=?2))",
+        params![key, id],
+    )?;
+    crate::upkeep::mark_duplicates(&tx)?;
+    tx.commit()?;
+    Ok(true)
+}
+
 /// Replaces everything stored for one article (idempotent): old citing rows are removed,
 /// the match row is upserted and the new citing rows are inserted, in one transaction.
 /// Returns the citing works that were not stored before (see `new_citing`).
@@ -1040,8 +1234,9 @@ pub fn store_backfill_article(
         .optional()?
         .flatten();
     let before = stored_citing_ids(&tx, &rec.article_key)?;
+    // rows added by hand stay (the same work coming from OpenAlex replaces one, below)
     tx.execute(
-        "DELETE FROM backfill_citations WHERE article_key=?1",
+        "DELETE FROM backfill_citations WHERE article_key=?1 AND source<>'manual'",
         params![rec.article_key],
     )?;
     tx.execute(
@@ -1074,7 +1269,10 @@ pub fn store_backfill_article(
     if let Some(source) = &rec.source {
         insert_citing_rows(&tx, &rec.article_key, source, citing)?;
     }
-    let fresh = new_citing(prev_source.as_deref(), rec.source.as_deref(), &before, citing);
+    let taken = absorb_manual(&tx, &rec.article_key)?;
+    let mut fresh = new_citing(prev_source.as_deref(), rec.source.as_deref(), &before, citing);
+    fresh.retain(|c| !taken.contains(&c.citing_id));
+    crate::upkeep::mark_duplicates(&tx)?;
     tx.commit()?;
     Ok(fresh)
 }
@@ -1126,15 +1324,85 @@ pub fn refresh_citing(
 ) -> Result<Vec<CitingRecord>> {
     let tx = conn.transaction()?;
     let before = stored_citing_ids(&tx, key)?;
-    tx.execute("DELETE FROM backfill_citations WHERE article_key=?1", params![key])?;
+    tx.execute("DELETE FROM backfill_citations WHERE article_key=?1 AND source<>'manual'", params![key])?;
     insert_citing_rows(&tx, key, source, citing)?;
     tx.execute(
         "UPDATE article_matches SET openalex_count=?2 WHERE article_key=?1",
         params![key, citing.len() as i64],
     )?;
-    let fresh = new_citing(Some(source), Some(source), &before, citing);
+    let taken = absorb_manual(&tx, key)?;
+    let mut fresh = new_citing(Some(source), Some(source), &before, citing);
+    fresh.retain(|c| !taken.contains(&c.citing_id));
+    crate::upkeep::mark_duplicates(&tx)?;
     tx.commit()?;
     Ok(fresh)
+}
+
+/// From this many stored rows on, losing more than half of them is not believed at once.
+const SHRINK_MIN_ROWS: usize = 10;
+/// The same smaller answer this many times in a row is believed.
+const SHRINK_CONFIRM: u32 = 3;
+
+/// `app_state` key of the count of equal smaller answers for one article.
+pub fn shrink_key(article_key: &str) -> String {
+    format!("shrunk:{article_key}")
+}
+
+/// Guards the stored citing rows of an article against a complete but implausibly small answer:
+/// an empty list, or less than half of at least ten rows. Returns the number of stored rows
+/// while they must be kept; `None` when the new list may replace them.
+pub fn held_back(conn: &Connection, key: &str, citing: &[CitingRecord]) -> Result<Option<usize>> {
+    use std::hash::{Hash, Hasher};
+    // rows added by hand are not part of OpenAlex's answer
+    let stored: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM backfill_citations WHERE article_key=?1 AND source<>'manual'",
+        [key],
+        |r| r.get(0),
+    )?;
+    let stored = stored as usize;
+    let n = citing.len();
+    let state = shrink_key(key);
+    if stored == 0 || !(n == 0 || (stored >= SHRINK_MIN_ROWS && n * 2 < stored)) {
+        delete_state(conn, &state)?;
+        return Ok(None);
+    }
+    let mut ids: Vec<&str> = citing.iter().map(|c| c.citing_id.as_str()).collect();
+    ids.sort_unstable();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ids.hash(&mut h);
+    let signature = format!("{:x}", h.finish());
+    let times = get_state(conn, &state)?
+        .and_then(|v| v.split_once('|').filter(|(_, s)| *s == signature).and_then(|(c, _)| c.parse::<u32>().ok()))
+        .unwrap_or(0)
+        + 1;
+    if times >= SHRINK_CONFIRM {
+        delete_state(conn, &state)?;
+        return Ok(None);
+    }
+    set_state(conn, &state, &format!("{times}|{signature}"))?;
+    Ok(Some(stored))
+}
+
+/// The work id of the article's current match; `None` when it is not matched.
+pub fn matched_work(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT external_id FROM article_matches WHERE article_key=?1 AND source IS NOT NULL",
+            [key],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .map(Option::unwrap_or_default))
+}
+
+/// Where a click on a citing work goes: its DOI, else its OpenAlex page (the only hosts the app
+/// opens; a publisher's landing page is not among them).
+pub fn work_url(doi: &str, citing_id: &str) -> String {
+    if doi.is_empty() {
+        format!("https://openalex.org/{citing_id}")
+    } else {
+        format!("https://doi.org/{doi}")
+    }
 }
 
 /// Stored citing rows that were written before 1.3.0 and still lack the "who cites you" fields.
@@ -1609,7 +1877,7 @@ pub fn backfill_summary(conn: &Connection) -> Result<BackfillSummary> {
         params![sid],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let records: i64 = conn.query_row("SELECT COUNT(*) FROM backfill_citations", [], |r| r.get(0))?;
+    let records: i64 = conn.query_row("SELECT COUNT(*) FROM live_citations", [], |r| r.get(0))?;
     let last_run = conn
         .query_row(
             "SELECT id, started_at, finished_at, status, matched, total, records, message
@@ -1643,20 +1911,20 @@ pub struct HistorySeries {
 /// Day uses day-precision records only; month uses day and month precision; year uses all.
 pub fn history_series(conn: &Connection, granularity: &str) -> Result<HistorySeries> {
     let (expr, filter, gran) = match granularity {
-        "day" => ("citing_date", "WHERE date_precision='day'", "day"),
+        "day" => ("citing_date", "WHERE date_precision='day' AND citing_date<>''", "day"),
         "month" => (
             "substr(citing_date,1,7)",
-            "WHERE date_precision IN ('day','month')",
+            "WHERE date_precision IN ('day','month') AND citing_date<>''",
             "month",
         ),
-        _ => ("substr(citing_date,1,4)", "", "year"),
+        _ => ("substr(citing_date,1,4)", "WHERE citing_date<>''", "year"),
     };
     let mut st = conn.prepare(&format!(
-        "SELECT {expr} AS k, COUNT(*) FROM backfill_citations {filter} GROUP BY k ORDER BY k ASC"
+        "SELECT {expr} AS k, COUNT(*) FROM live_citations {filter} GROUP BY k ORDER BY k ASC"
     ))?;
     let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
     let points = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    let total: i64 = conn.query_row("SELECT COUNT(*) FROM backfill_citations", [], |r| r.get(0))?;
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM live_citations", [], |r| r.get(0))?;
     let included: i64 = points.iter().map(|p| p.1).sum();
     Ok(HistorySeries {
         granularity: gran.to_string(),
@@ -1702,13 +1970,13 @@ pub fn article_backfill(conn: &Connection, key: &str) -> Result<ArticleBackfill>
         )
         .optional()?;
     let mut st = conn.prepare(
-        "SELECT substr(citing_date,1,7) AS k, COUNT(*) FROM backfill_citations
+        "SELECT substr(citing_date,1,7) AS k, COUNT(*) FROM live_citations
          WHERE article_key=?1 AND date_precision IN ('day','month') GROUP BY k ORDER BY k ASC",
     )?;
     let rows = st.query_map(params![key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
     let monthly = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     let total: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM backfill_citations WHERE article_key=?1",
+        "SELECT COUNT(*) FROM live_citations WHERE article_key=?1",
         params![key],
         |r| r.get(0),
     )?;
@@ -1747,12 +2015,13 @@ pub fn drop_legacy_source_matches(conn: &mut Connection) -> Result<usize> {
     }
     let tx = conn.transaction()?;
     tx.execute(
-        "DELETE FROM backfill_citations WHERE article_key IN
+        "DELETE FROM backfill_citations WHERE source<>'manual' AND (article_key IN
            (SELECT article_key FROM article_matches WHERE source='semanticscholar')
-         OR source='semanticscholar'",
+         OR source='semanticscholar')",
         [],
     )?;
     let n = tx.execute("DELETE FROM article_matches WHERE source='semanticscholar'", [])?;
+    crate::upkeep::mark_duplicates(&tx)?;
     tx.execute(
         "INSERT INTO app_state(key, value) VALUES (?1,?2)
          ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -1814,7 +2083,7 @@ pub fn citing_works(conn: &Connection) -> Result<Vec<CitingRow>> {
                 b.date_precision, b.venue, b.doi, b.url, b.authors, b.countries, b.issn_list,
                 b.institutions, b.author_orcids, b.topic, b.topic_field, b.topic_domain, b.work_type,
                 b.language, b.oa_status, b.publisher, b.source_type, b.cited_by, b.enriched, b.source_id
-         FROM backfill_citations b LEFT JOIN articles a ON a.article_key=b.article_key
+         FROM live_citations b LEFT JOIN articles a ON a.article_key=b.article_key
          ORDER BY b.citing_date DESC, b.citing_id ASC",
     )?;
     let rows = st.query_map([], |r| {
@@ -1913,7 +2182,7 @@ pub fn backfill_counts_since(conn: &Connection, since: chrono::NaiveDate) -> Res
     let day = since.format("%Y-%m-%d").to_string();
     let month = since.format("%Y-%m").to_string();
     let mut st = conn.prepare(
-        "SELECT article_key, COUNT(*) FROM backfill_citations
+        "SELECT article_key, COUNT(*) FROM live_citations
          WHERE (date_precision='day' AND citing_date >= ?1) OR (date_precision='month' AND citing_date > ?2)
          GROUP BY article_key",
     )?;
@@ -1924,7 +2193,7 @@ pub fn backfill_counts_since(conn: &Connection, since: chrono::NaiveDate) -> Res
 /// Newest citing work dated to the day (`YYYY-MM-DD`). OpenAlex adds new papers with a lag of weeks, so
 /// this is where its data really ends.
 pub fn latest_citing_day(conn: &Connection) -> Result<Option<String>> {
-    Ok(conn.query_row("SELECT MAX(citing_date) FROM backfill_citations WHERE date_precision='day'", [], |r| r.get(0))?)
+    Ok(conn.query_row("SELECT MAX(citing_date) FROM live_citations WHERE date_precision='day'", [], |r| r.get(0))?)
 }
 
 /// One distinct citing work (a work that cites several articles counts once).
@@ -1938,7 +2207,7 @@ pub struct DistRow {
 
 pub fn distinct_citing_works(conn: &Connection) -> Result<Vec<DistRow>> {
     let mut st = conn.prepare(
-        "SELECT MAX(venue), MIN(citing_date), MAX(countries), MIN(source) FROM backfill_citations GROUP BY citing_id",
+        "SELECT MAX(venue), MIN(citing_date), MAX(countries), MIN(source) FROM live_citations GROUP BY citing_id",
     )?;
     let rows = st.query_map([], |r| {
         Ok(DistRow {
@@ -1990,7 +2259,7 @@ fn self_citing_ids(conn: &Connection, orcid: &str, year: i32) -> Result<std::col
 /// Country codes of the citing works, self-citations left out (they never open a country).
 pub fn distinct_country_codes(conn: &Connection, orcid: &str, year: i32) -> Result<std::collections::HashSet<String>> {
     let own = self_citing_ids(conn, orcid, year)?;
-    let mut st = conn.prepare("SELECT citing_id, countries FROM backfill_citations WHERE countries <> ''")?;
+    let mut st = conn.prepare("SELECT citing_id, countries FROM live_citations WHERE countries <> ''")?;
     let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = std::collections::HashSet::new();
     for row in rows {
@@ -2046,7 +2315,7 @@ pub fn panel_countries(conn: &Connection, orcid: &str, current_year: i32) -> Res
 
     let mut st = conn.prepare(
         "SELECT citing_id, citing_date, date_precision, citing_title, countries, institutions, venue
-         FROM backfill_citations
+         FROM live_citations
          WHERE countries <> ''",
     )?;
     let mut works: std::collections::HashMap<String, WorkAgg> = std::collections::HashMap::new();
@@ -2366,6 +2635,7 @@ mod tests {
     fn mem() -> Connection {
         let conn = Connection::open_in_memory().expect("memory db");
         conn.execute_batch(SCHEMA).expect("schema");
+        migrate(&conn).expect("migrate");
         conn
     }
 
@@ -3172,7 +3442,7 @@ mod tests {
         let cols: i64 = conn
             .query_row("SELECT COUNT(*) FROM pragma_table_info('backfill_citations')", [], |r| r.get(0))
             .expect("cols");
-        assert_eq!(cols, 12 + 15, "the 1.2.0 table plus the 1.3.0 columns, the 1.4.0 source_id and the 2.2.0 subfield");
+        assert_eq!(cols, 12 + 20, "the 1.2.0 table plus the 1.3.0 columns, source_id (1.4.0), subfield (2.2.0), dup_of and the four biblio columns (2.3.0)");
         let issn: String = conn
             .query_row("SELECT issn_list FROM backfill_citations WHERE citing_id='W1'", [], |r| r.get(0))
             .expect("issn column");

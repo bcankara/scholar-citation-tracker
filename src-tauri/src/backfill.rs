@@ -342,6 +342,16 @@ struct OaWork {
     open_access: Option<OaOpenAccess>,
     cited_by_count: Option<i64>,
     primary_topic: Option<OaTopic>,
+    #[serde(default)]
+    biblio: Option<OaBiblio>,
+}
+
+#[derive(Deserialize, Default)]
+struct OaBiblio {
+    volume: Option<String>,
+    issue: Option<String>,
+    first_page: Option<String>,
+    last_page: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -691,6 +701,74 @@ pub fn plan_assignments(
     out
 }
 
+/// One work of a `works` answer as a stored citing record. A work without any date is dropped
+/// unless `keep_undated` (a work the user added by hand).
+fn citing_record(w: OaWork, keep_undated: bool) -> Option<CitingRecord> {
+    let id = short_id(&w.id?, "https://openalex.org/");
+    let (date, precision) = match dated(w.publication_date.as_deref(), w.publication_year) {
+        Some(d) => d,
+        None if keep_undated => (String::new(), "year"),
+        None => return None,
+    };
+    let loc = w.primary_location.unwrap_or_default();
+    let src = loc.source.unwrap_or_default();
+    let venue = src.display_name.clone().unwrap_or_default().trim().to_string();
+    let publisher = src.host_organization_name.clone().unwrap_or_default().trim().to_string();
+    let source_type = src.source_type.clone().unwrap_or_default().trim().to_ascii_lowercase();
+    let source_id = src.id.as_deref().map(|i| short_id(i, "https://openalex.org/")).filter(|i| valid_source_id(i)).unwrap_or_default();
+    let issn_list = join_issns(src.issn_l.into_iter().chain(src.issn.into_iter().flatten()));
+    let doi = w
+        .doi
+        .map(|d| short_id(&d, "https://doi.org/").to_ascii_lowercase())
+        .unwrap_or_default();
+    let url = loc.landing_page_url.unwrap_or_default();
+    let authors = join_authors(
+        w.authorships
+            .iter()
+            .filter_map(|a| a.author.as_ref().and_then(|x| x.display_name.clone())),
+    );
+    let countries = join_countries(
+        w.authorships
+            .iter()
+            .flat_map(|a| a.institutions.iter().filter_map(|i| i.country_code.clone())),
+    );
+    let (institutions, authorships, author_orcids) = authorship_fields(&w.authorships);
+    let topic = w.primary_topic.unwrap_or_default();
+    let biblio = w.biblio.unwrap_or_default();
+    let text = |v: Option<String>| v.unwrap_or_default().trim().to_string();
+    let named = |n: Option<OaNamed>| n.and_then(|x| x.display_name).unwrap_or_default().trim().to_string();
+    Some(CitingRecord {
+        citing_id: id,
+        citing_title: w.title.unwrap_or_default(),
+        citing_date: date,
+        date_precision: precision.to_string(),
+        venue,
+        doi,
+        url,
+        authors,
+        countries,
+        issn_list,
+        institutions,
+        authorships,
+        author_orcids,
+        topic: topic.display_name.unwrap_or_default().trim().to_string(),
+        topic_field: named(topic.field),
+        topic_domain: named(topic.domain),
+        topic_subfield: named(topic.subfield),
+        work_type: w.work_type.unwrap_or_default().trim().to_ascii_lowercase(),
+        language: w.language.unwrap_or_default().trim().to_ascii_lowercase(),
+        oa_status: w.open_access.and_then(|o| o.oa_status).unwrap_or_default().trim().to_ascii_lowercase(),
+        publisher,
+        source_type,
+        cited_by: w.cited_by_count.filter(|n| *n >= 0),
+        source_id,
+        volume: text(biblio.volume),
+        issue: text(biblio.issue),
+        first_page: text(biblio.first_page),
+        last_page: text(biblio.last_page),
+    })
+}
+
 /// One `works?filter=cites:` page: dated citing works and the next cursor (if any).
 pub fn parse_oa_citing(json: &str) -> Result<(Vec<CitingRecord>, Option<String>)> {
     let page: OaPage = serde_json::from_str(json)?;
@@ -699,61 +777,7 @@ pub fn parse_oa_citing(json: &str) -> Result<(Vec<CitingRecord>, Option<String>)
     let records = page
         .results
         .into_iter()
-        .filter_map(|w| {
-            let id = short_id(&w.id?, "https://openalex.org/");
-            let (date, precision) = dated(w.publication_date.as_deref(), w.publication_year)?;
-            let loc = w.primary_location.unwrap_or_default();
-            let src = loc.source.unwrap_or_default();
-            let venue = src.display_name.clone().unwrap_or_default().trim().to_string();
-            let publisher = src.host_organization_name.clone().unwrap_or_default().trim().to_string();
-            let source_type = src.source_type.clone().unwrap_or_default().trim().to_ascii_lowercase();
-            let source_id = src.id.as_deref().map(|i| short_id(i, "https://openalex.org/")).filter(|i| valid_source_id(i)).unwrap_or_default();
-            let issn_list = join_issns(src.issn_l.into_iter().chain(src.issn.into_iter().flatten()));
-            let doi = w
-                .doi
-                .map(|d| short_id(&d, "https://doi.org/").to_ascii_lowercase())
-                .unwrap_or_default();
-            let url = loc.landing_page_url.unwrap_or_default();
-            let authors = join_authors(
-                w.authorships
-                    .iter()
-                    .filter_map(|a| a.author.as_ref().and_then(|x| x.display_name.clone())),
-            );
-            let countries = join_countries(
-                w.authorships
-                    .iter()
-                    .flat_map(|a| a.institutions.iter().filter_map(|i| i.country_code.clone())),
-            );
-            let (institutions, authorships, author_orcids) = authorship_fields(&w.authorships);
-            let topic = w.primary_topic.unwrap_or_default();
-            let named = |n: Option<OaNamed>| n.and_then(|x| x.display_name).unwrap_or_default().trim().to_string();
-            Some(CitingRecord {
-                citing_id: id,
-                citing_title: w.title.unwrap_or_default(),
-                citing_date: date,
-                date_precision: precision.to_string(),
-                venue,
-                doi,
-                url,
-                authors,
-                countries,
-                issn_list,
-                institutions,
-                authorships,
-                author_orcids,
-                topic: topic.display_name.unwrap_or_default().trim().to_string(),
-                topic_field: named(topic.field),
-                topic_domain: named(topic.domain),
-                topic_subfield: named(topic.subfield),
-                work_type: w.work_type.unwrap_or_default().trim().to_ascii_lowercase(),
-                language: w.language.unwrap_or_default().trim().to_ascii_lowercase(),
-                oa_status: w.open_access.and_then(|o| o.oa_status).unwrap_or_default().trim().to_ascii_lowercase(),
-                publisher,
-                source_type,
-                cited_by: w.cited_by_count.filter(|n| *n >= 0),
-                source_id,
-            })
-        })
+        .filter_map(|w| citing_record(w, false))
         .collect();
     Ok((records, next))
 }
@@ -960,6 +984,9 @@ struct Req<'a> {
 /// HTTP client with the OpenAlex pacer and the optional API key.
 pub struct Http {
     client: reqwest::Client,
+    /// `OPENALEX_WORKS` and `OPENALEX_AUTHORS` (tests point them at a local stub).
+    works_url: String,
+    authors_url: String,
     oa: Pacer,
     keys: Mutex<Keys>,
     /// Keys the server refused (401 / 403); requests then continue without the key.
@@ -979,12 +1006,23 @@ impl Http {
             .map_err(|e| anyhow::anyhow!(secrets::redact(&e.without_url().to_string(), &[])))?;
         Ok(Http {
             client,
+            works_url: OPENALEX_WORKS.to_string(),
+            authors_url: OPENALEX_AUTHORS.to_string(),
             oa: Pacer::new(secrets::oa_gap(keys.openalex.is_some())),
             keys: Mutex::new(keys),
             rejected: Mutex::new(Vec::new()),
             cancel: Arc::new(AtomicBool::new(false)),
             budget_hit: AtomicBool::new(false),
         })
+    }
+
+    /// Sends every request to a local stand-in for OpenAlex.
+    #[cfg(test)]
+    pub(crate) fn with_base(mut self, base: &str) -> Self {
+        self.works_url = format!("{base}/works");
+        self.authors_url = format!("{base}/authors");
+        self.oa.set_gap(Duration::ZERO);
+        self
     }
 
     /// True once OpenAlex has said the daily budget is spent.
@@ -1137,7 +1175,7 @@ async fn oa_works_pages(http: &Http, filter: &str, say: Say<'_>, lang: &str) -> 
     for page in 1..=MAX_PAGES {
         let body = match http
             .get(
-                OPENALEX_WORKS,
+                &http.works_url,
                 &[
                     ("filter", filter),
                     ("per-page", "200"),
@@ -1167,7 +1205,7 @@ async fn oa_works_pages(http: &Http, filter: &str, say: Say<'_>, lang: &str) -> 
 /// `author.orcid:<orcid>` and `authorships.author.id:<author id>` (OpenAlex often attaches the
 /// ORCID to fewer works than the author record has).
 async fn load_author_set(http: &Http, orcid: &str, say: Say<'_>, lang: &str) -> Result<AuthorSet, String> {
-    let url = format!("{OPENALEX_AUTHORS}/orcid:{orcid}");
+    let url = format!("{}/orcid:{orcid}", http.authors_url);
     let body = http
         .get(
             &url,
@@ -1192,7 +1230,20 @@ async fn load_author_set(http: &Http, orcid: &str, say: Say<'_>, lang: &str) -> 
 
 /// Fields asked for every citing work: the list fields plus what "who cites you" needs.
 /// (host organization and source type come inside primary_location.source.)
-pub const OA_CITING_SELECT: &str = "id,doi,title,publication_date,publication_year,primary_location,authorships,type,language,open_access,cited_by_count,primary_topic";
+pub const OA_CITING_SELECT: &str = "id,doi,title,publication_date,publication_year,primary_location,authorships,type,language,open_access,cited_by_count,primary_topic,biblio";
+
+/// The work behind a DOI, read like a citing work (the user adds it by hand). `Ok(None)`: OpenAlex
+/// has no such work.
+pub(crate) async fn work_by_doi(http: &Http, doi: &str) -> Result<Option<CitingRecord>, ApiError> {
+    let url = format!("{}/doi:{}", http.works_url, encode_path(doi));
+    let silent = |_: Step<'_>| {};
+    let req = Req { say: &silent, what: What::Lookup, page: 1, records: 0 };
+    let Some(body) = http.get(&url, &[("select", OA_CITING_SELECT)], req).await? else {
+        return Ok(None);
+    };
+    let work: OaWork = serde_json::from_str(&body).map_err(|e| ApiError::Parse(e.to_string()))?;
+    Ok(citing_record(work, true).filter(|r| valid_openalex_id(&r.citing_id)))
+}
 
 /// All dated citing works of one OpenAlex work.
 async fn oa_citing(http: &Http, work_id: &str, say: Say<'_>, lang: &str) -> Result<Vec<CitingRecord>, String> {
@@ -1202,7 +1253,7 @@ async fn oa_citing(http: &Http, work_id: &str, say: Say<'_>, lang: &str) -> Resu
     for page in 1..=MAX_PAGES {
         let body = match http
             .get(
-                OPENALEX_WORKS,
+                &http.works_url,
                 &[
                     ("filter", filter.as_str()),
                     ("per-page", "200"),
@@ -1247,7 +1298,7 @@ struct Lookup<'a> {
 /// A manual DOI: the work is resolved by `works/doi:<doi>`, then its citing works.
 async fn openalex_manual_flow(http: &Http, doi: &str, say: Say<'_>, lang: &str) -> SourceOutcome {
     let mut out = SourceOutcome::default();
-    let url = format!("{OPENALEX_WORKS}/doi:{}", encode_path(doi));
+    let url = format!("{}/doi:{}", http.works_url, encode_path(doi));
     let body = match http
         .get(
             &url,
@@ -1306,7 +1357,7 @@ async fn openalex_flow(
         None => {
             let body = match http
                 .get(
-                        OPENALEX_WORKS,
+                    &http.works_url,
                     &[
                         ("search", title),
                         ("per-page", "5"),
@@ -1616,11 +1667,17 @@ pub async fn run_articles(
 
     // Step 1-2: the author's works, then one-to-one assignment of articles to them.
     let mut set = AuthorSet::default();
+    // why the author set could not be loaded, when it could not
+    let mut set_error: Option<String> = None;
     if !orcid.is_empty() && needs_set {
         let say_set = |step: Step<'_>| scan.step(step, "", "");
         match load_author_set(http, orcid, &say_set, lang).await {
             Ok(s) => set = s,
-            Err(e) => notes.push(i18n::trf(lang, "bf.msg_orcid_failed", &[&e])),
+            Err(e) => {
+                let note = i18n::trf(lang, "bf.msg_orcid_failed", &[&e]);
+                notes.push(note.clone());
+                set_error = Some(note);
+            }
         }
         cancelled = http.is_cancelled();
         if !cancelled {
@@ -1651,6 +1708,11 @@ pub async fn run_articles(
         ));
     }
 
+    // Works that belong to an entry already: the title search must not hand them out again
+    // (targets come most cited first, so the entry with more citations gets a shared work).
+    let mut taken = excluded;
+    taken.extend(assignments.iter().flatten().map(|a| set.works[a.cand].id.clone()));
+
     // Step 3-6: OpenAlex for each article.
     for (i, target) in targets.iter().enumerate() {
         if cancelled || http.is_cancelled() {
@@ -1671,12 +1733,22 @@ pub async fn run_articles(
         });
         let ov = overrides.get(&target.key);
         let rejected = ov.map(db::Override::rejected_set).unwrap_or_default();
+        let mut unavailable = rejected.clone();
+        unavailable.extend(taken.iter().cloned());
         let q = Lookup {
             title: &target.title,
             year: target.year,
-            rejected: &rejected,
+            rejected: &unavailable,
         };
         let plan = plan_for(ov);
+        let stored_work = db::matched_work(&conn, &target.key)?;
+        // Without the author set only the title search is left, and that must not replace a match.
+        if let (Some(e), Plan::Automatic, Some(_)) = (&set_error, &plan, &stored_work) {
+            sum.failed += 1;
+            first_error.get_or_insert_with(|| e.clone());
+            scan.article_end("error", &key, &title, |p| p.message = secrets::redact(e, &[]));
+            continue;
+        }
         let oa = match &plan {
             Plan::Manual(doi) => openalex_manual_flow(http, doi, &say, lang).await,
             Plan::Automatic => openalex_flow(http, q, assigned, &say, lang).await,
@@ -1691,9 +1763,30 @@ pub async fn run_articles(
             paused = true;
             break;
         }
-        match decide(&target.key, oa) {
+        let decision = decide(&target.key, oa);
+        // A complete answer that would empty (or gut) the stored list is not believed at once.
+        // The user's own correction, and a work that now belongs to another entry, are.
+        let new_list: Option<&[CitingRecord]> = match &decision {
+            Decision::Matched { citing, .. } => Some(citing),
+            Decision::Unmatched => Some(&[]),
+            Decision::Failed(_) => None,
+        };
+        let trusted = matches!(mode, Mode::Article(_))
+            || stored_work.as_ref().is_none_or(|w| {
+                rejected.contains(w) || (taken.contains(w) && assigned.is_none_or(|a| a.cand.id != *w))
+            });
+        let held = match new_list {
+            Some(list) if !trusted => db::held_back(&conn, &target.key, list)?.map(|stored| (list.len(), stored)),
+            _ => None,
+        };
+        let decision = match held {
+            Some((n, stored)) => Decision::Failed(shrunk_message(lang, n, stored)),
+            None => decision,
+        };
+        match decision {
             Decision::Matched { rec, citing } => match db::store_backfill_article(&mut conn, &rec, Utc::now(), &citing) {
                 Ok(fresh) => {
+                    taken.extend(rec.openalex_id.clone());
                     sum.matched += 1;
                     sum.records += citing.len();
                     // A DOI correction changes which work an article is tied to: not "new" citations.
@@ -1844,6 +1937,13 @@ async fn refresh_articles(
             paused = true;
             break;
         }
+        let fetched = match fetched {
+            Ok(citing) => match db::held_back(&conn, &target.key, &citing)? {
+                Some(stored) => Err(shrunk_message(lang, citing.len(), stored)),
+                None => Ok(citing),
+            },
+            failed => failed,
+        };
         match fetched {
             Ok(citing) => match db::refresh_citing(&mut conn, &target.key, &target.source, &citing) {
                 Ok(fresh) => {
@@ -1909,6 +2009,10 @@ async fn refresh_articles(
     let message = secrets::redact(&message, &[]);
     db::finish_run(&conn, run_id, Utc::now(), status, (sum.matched, sum.records), &message)?;
     Ok(Some(sum))
+}
+
+fn shrunk_message(lang: &str, new: usize, stored: usize) -> String {
+    i18n::trf(lang, "bf.err_shrunk", &[&new.to_string(), &stored.to_string()])
 }
 
 // ------------------------------------------------------------ OpenAlex daily budget

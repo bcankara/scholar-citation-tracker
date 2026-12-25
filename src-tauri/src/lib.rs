@@ -1,6 +1,8 @@
 //! Scholar Citation Tracker: personal Google Scholar citation tracker (Tauri 2).
 
 mod backfill;
+mod block_notice;
+mod citation_file;
 mod citers;
 mod db;
 mod events;
@@ -10,12 +12,15 @@ mod insights;
 mod milestones;
 mod ojp;
 mod pdf;
+#[cfg(test)]
+mod regressions;
 mod report;
 mod scheduler;
 mod scholar;
 mod secrets;
 mod settings;
 mod updater;
+mod upkeep;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -871,6 +876,7 @@ async fn get_citing_works(state: State<'_, AppState>) -> CmdResult<Vec<db::Citin
         let mut rows = db::citing_works(conn)?;
         let flags = citers::flags(conn, &orcid, Local::now().year())?;
         for r in &mut rows {
+            r.url = db::work_url(&r.doi, &r.citing_id);
             if let Some((s, c)) = flags.get(&r.citing_id) {
                 r.self_cite = *s;
                 r.coauthor_cite = *c;
@@ -1299,6 +1305,168 @@ async fn create_report_pdf(
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
+// ---------------------------------------------------------------- citation file
+
+type CfResult<T> = Result<T, citation_file::CfError>;
+
+/// A database step of a citation-file command; a failure becomes `cf.err_save`.
+async fn cf_db<T, F>(state: &State<'_, AppState>, f: F) -> CfResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut rusqlite::Connection) -> anyhow::Result<T> + Send + 'static,
+{
+    with_db(state, f).await.map_err(|e| citation_file::CfError { key: "cf.err_save".into(), message: e })
+}
+
+/// What a change to the citation file also has to renew.
+fn data_changed(app: &AppHandle) {
+    if let Err(e) = app.emit("data-updated", ()) {
+        eprintln!("data-updated event failed: {e}");
+    }
+}
+
+#[tauri::command]
+async fn get_citation_file(state: State<'_, AppState>, filter: citation_file::Filter) -> CmdResult<citation_file::CitationFile> {
+    let orcid = lock(&state.settings).orcid.clone();
+    with_db(&state, move |conn| {
+        citation_file::remember_types(conn, &filter)?;
+        citation_file::build(conn, &orcid, &filter)
+    })
+    .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn set_citation_mark(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    article_key: String,
+    citing_id: String,
+    patch: serde_json::Value,
+) -> CfResult<()> {
+    let lang = lang_of(&state);
+    let everywhere = patch.get("self_override").is_some();
+    if !cf_db(&state, move |c| citation_file::set_mark(c, &article_key, &citing_id, &patch)).await? {
+        return Err(citation_file::CfError::new(&lang, "cf.err_bad_value"));
+    }
+    if everywhere {
+        data_changed(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn set_venue_index(state: State<'_, AppState>, venue_id: String, venue_name: String, idx: String) -> CfResult<()> {
+    let lang = lang_of(&state);
+    if !cf_db(&state, move |c| citation_file::set_venue_index(c, &venue_id, &venue_name, &idx)).await? {
+        return Err(citation_file::CfError::new(&lang, "cf.err_bad_value"));
+    }
+    Ok(())
+}
+
+/// Lets the milestones take in a work that was added or removed by hand (no OS notification).
+async fn recount(app: &AppHandle, state: &State<'_, AppState>) -> CfResult<()> {
+    let (profile, orcid) = {
+        let s = lock(&state.settings);
+        (s.profile_id.clone(), s.orcid.clone())
+    };
+    let reached = cf_db(state, move |c| Ok(milestones::evaluate_quietly(c, &profile, &orcid))).await?;
+    if reached > 0 {
+        events::announce(app);
+    }
+    data_changed(app);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn add_citation_by_doi(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    article_key: String,
+    doi: String,
+) -> CfResult<citation_file::Added> {
+    let lang = lang_of(&state);
+    let data_dir = lock(&state.settings).data_path();
+    // the key lives in the system keyring
+    let keys = tauri::async_runtime::spawn_blocking(secrets::load_keys).await.unwrap_or_default();
+    let http = backfill::Http::new(keys)
+        .map_err(|_| citation_file::CfError::new(&lang, "cf.err_network"))?;
+    let added = citation_file::add_by_doi(&db::db_path_in(&data_dir), &http, &article_key, &doi, &lang).await?;
+    recount(&app, &state).await?;
+    Ok(added)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn remove_manual_citation(app: AppHandle, state: State<'_, AppState>, article_key: String, citing_id: String) -> CfResult<()> {
+    let lang = lang_of(&state);
+    if !cf_db(&state, move |c| db::remove_manual_citing(c, &article_key, &citing_id)).await? {
+        return Err(citation_file::CfError::new(&lang, "cf.err_not_manual"));
+    }
+    recount(&app, &state).await
+}
+
+/// The file of a filter, for an export: an error when it has no row at all.
+async fn cf_for_export(state: &State<'_, AppState>, filter: citation_file::Filter, lang: &str) -> CfResult<citation_file::CitationFile> {
+    let orcid = lock(&state.settings).orcid.clone();
+    let file = cf_db(state, move |c| citation_file::build(c, &orcid, &filter)).await?;
+    if file.rows.is_empty() {
+        return Err(citation_file::CfError::new(lang, "cf.err_nothing"));
+    }
+    Ok(file)
+}
+
+#[tauri::command]
+async fn export_citation_file_xlsx(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    filter: citation_file::Filter,
+    lang: String,
+) -> CfResult<Option<String>> {
+    let ui_lang = lang_of(&state);
+    let lang = i18n::normalize_lang(&lang).to_string();
+    let file = cf_for_export(&state, filter, &ui_lang).await?;
+    let Some(path) = pick_save_path(&app, ("Excel", &["xlsx"]), i18n::tr(&lang, "cmd.cf_xlsx_name")).await else {
+        return Ok(None);
+    };
+    let target = path.clone();
+    cf_db(&state, move |_| citation_file::write_xlsx(&file, &target, &lang)).await?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+async fn create_citation_file_pdf(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job: State<'_, Arc<report::Job>>,
+    filter: citation_file::Filter,
+    lang: String,
+) -> CfResult<Option<String>> {
+    let ui_lang = lang_of(&state);
+    let lang = i18n::normalize_lang(&lang).to_string();
+    let file = cf_for_export(&state, filter, &ui_lang).await?;
+    let orcid = lock(&state.settings).orcid.clone();
+    let generated = Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let l = lang.clone();
+    let data = cf_db(&state, move |c| citation_file::payload(c, &orcid, &l, &generated, file)).await?;
+    let failed = |message: String| citation_file::CfError { key: "cf.err_save".into(), message };
+    let json = serde_json::to_string(&data).map_err(|e| failed(e.to_string()))?;
+    // Debug builds only (UI tests cannot drive the native save dialog): SCT_TEST_PDF_PATH names the file.
+    #[cfg(debug_assertions)]
+    let forced = std::env::var("SCT_TEST_PDF_PATH").ok().filter(|p| !p.is_empty()).map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let forced: Option<PathBuf> = None;
+    let path = match forced {
+        Some(p) => p,
+        None => match pick_save_path(&app, ("PDF", &["pdf"]), i18n::tr(&lang, "cmd.cf_pdf_name")).await {
+            Some(p) => p,
+            None => return Ok(None),
+        },
+    };
+    pdf::print_report(&app, job.inner(), json, &path)
+        .await
+        .map_err(|e| failed(i18n::trf(&ui_lang, "cmd.err_report_print", &[&secrets::redact(&e, &[])])))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
 // --------------------------------------------------------------- entry point
 
 /// `--once PROFILE_ID_OR_URL`: one live fetch that prints parsed totals (smoke test).
@@ -1503,6 +1671,9 @@ pub fn run() {
                     }
                     return;
                 }
+                if window.label() == block_notice::WINDOW_LABEL {
+                    return; // really closes
+                }
                 api.prevent_close();
                 let _ = window.hide();
                 record_visit(window.app_handle(), false);
@@ -1532,6 +1703,15 @@ pub fn run() {
             get_settings,
             save_settings,
             refresh_now,
+            get_citation_file,
+            set_citation_mark,
+            set_venue_index,
+            add_citation_by_doi,
+            remove_manual_citation,
+            export_citation_file_xlsx,
+            create_citation_file_pdf,
+            block_notice::get_block_info,
+            block_notice::close_block_window,
             get_backfill_info,
             backfill_run_now,
             set_backfill_enabled,

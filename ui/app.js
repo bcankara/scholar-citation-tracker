@@ -43,6 +43,8 @@
     updating: false,
     version: "",
     doiKey: null,
+    doiSeq: 0,
+    doiSaved: new Set(),
     doiOnly: false,
     doiBarHidden: false,
     risers: null,
@@ -51,7 +53,7 @@
     citing: [],
     citingGroups: [],
     citingLoaded: false,
-    cw: { query: "", article: "", dir: -1, shown: 200, country: "", venue: "", date: "", period: null, type: "", oa: "", field: "", noSelf: false, sort: "date" },
+    cw: { query: "", article: "", dir: -1, shown: 200, country: "", venue: "", date: "", period: null, type: "", oa: "", field: "", noSelf: false, year: "", sort: "date" },
     dist: null,
     recent: [],
     scan: null,
@@ -158,6 +160,7 @@
     if (state.page === "analysis" || state.page === "report" || state.analysis) jobs.push(loadAnalysis());
     if (state.page === "analysis") jobs.push(loadRisers());
     await Promise.all(jobs);
+    window.CitationFile.refresh();
   }
 
   // ------------------------------------------------------------ language
@@ -200,7 +203,7 @@
     el.className = "toast" + (err ? " err" : "");
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
+    toastTimer = setTimeout(() => { el.hidden = true; }, TOAST_MS);
   }
 
   /** Opens an allowed link in the browser; a refusal (link not on the allow list) is shown, not swallowed. */
@@ -362,6 +365,8 @@
     pill.className = cls;
     text.textContent = label;
     pill.title = label;
+    // Google refused the profile page: the same advice as in the pop-up, on the panel
+    $("#blockedBar").hidden = none || st?.last_error_kind !== "blocked";
 
     const bp = state.bfProgress;
     $("#bfPill").hidden = !bp?.running;
@@ -415,13 +420,16 @@
     return t("kpi.next_new", { label, n: nf.format(s.new_papers), unit: pl(s.new_papers, "unit.article") });
   }
 
-  function kpiCard(label, value, small, sub, d, next) {
+  function kpiCard(label, value, small, sub, d, next, hideZero) {
+    const chips = [["chip.today", d.today], ["chip.d7", d.d7], ["chip.d30", d.d30]]
+      .filter(([, v]) => !hideZero || v !== 0)
+      .map(([k, v]) => chip(t(k), v)).join("");
     return `<div class="card kpi">
       <div class="kpi-label">${esc(label)}</div>
       <div class="kpi-value">${nf.format(value)}${small !== null ? `<small>/ ${nf.format(small)}</small>` : ""}</div>
       <div class="kpi-sub">${esc(sub)}</div>
       <div class="kpi-next">${esc(next || "")}</div>
-      <div class="chips">${chip(t("chip.today"), d.today)}${chip(t("chip.d7"), d.d7)}${chip(t("chip.d30"), d.d30)}</div>
+      <div class="chips">${chips}</div>
     </div>`;
   }
 
@@ -444,8 +452,8 @@
     $("#kpis").innerHTML = [
       kpiCard(t("kpi.total"), s.cit_all, null, t("kpi.total_sub"), d?.cit_all || z, ""),
       kpiCard(t("kpi.since", y), s.cit_since, null, t("kpi.since_sub"), d?.cit_since || z, ""),
-      kpiCard(t("kpi.h"), s.h_all, s.h_since, t("kpi.both_sub", y), d?.h_all || z, n ? nextLine(`h=${n.h.target}`, n.h) : ""),
-      kpiCard(t("kpi.i10"), s.i10_all, s.i10_since, t("kpi.both_sub", y), d?.i10_all || z, n ? nextLine(`i10=${n.i10.target}`, n.i10) : ""),
+      kpiCard(t("kpi.h"), s.h_all, s.h_since, t("kpi.both_sub", y), d?.h_all || z, n ? nextLine(`h=${n.h.target}`, n.h) : "", true),
+      kpiCard(t("kpi.i10"), s.i10_all, s.i10_since, t("kpi.both_sub", y), d?.i10_all || z, n ? nextLine(`i10=${n.i10.target}`, n.i10) : "", true),
     ].join("");
     renderMini();
     renderRecent();
@@ -468,13 +476,7 @@
       state.countryNewSession.add(code);
       renderPanelCountries(null, landed ? code : null);
     },
-    onMarkSeen: (codes) => {
-      if (state.panelCountries?.pending) {
-        const drop = new Set(codes);
-        state.panelCountries.pending = state.panelCountries.pending.filter((c) => !drop.has(c));
-      }
-      invoke("mark_countries_seen", { codes }).catch(() => {});
-    },
+    onMarkSeen: (codes) => markCountriesSeen(codes),
     onFinish: () => { maybePlayCountryUnlocks(); maybePlayMilestones(); },
     milestone: {
       badgeHtml: (m, size) => window.Milestones.badgeHtml(m, size, { pop: true }),
@@ -489,6 +491,31 @@
     },
   });
 
+  /** More than this many arrivals waiting: they are not played one by one but placed all at once. */
+  const BULK_OVER = 3;
+  const TOAST_MS = 6000;
+
+  function markCountriesSeen(codes) {
+    if (state.panelCountries?.pending) {
+      const drop = new Set(codes);
+      state.panelCountries.pending = state.panelCountries.pending.filter((c) => !drop.has(c));
+    }
+    invoke("mark_countries_seen", { codes }).catch(() => {});
+  }
+
+  /** Many new countries at once: one short fade and one line of text. */
+  function placeCountries(items) {
+    const codes = items.map((c) => c.code);
+    for (const code of codes) { state.countryHidden.delete(code); state.countryNewSession.add(code); }
+    markCountriesSeen(codes);
+    renderPanelCountries(null, null, new Set(codes));
+    toast(t("cu.many_toast", { n: nf.format(codes.length) }), false);
+    window.CountryUnlock.playLandTick(state.settings?.country_sound === true);
+    // the milestones come after: their line must not replace this one at once
+    state.arrivalHoldUntil = Date.now() + TOAST_MS;
+    maybePlayMilestones();
+  }
+
   async function loadPanelCountries() {
     const res = await safe(() => invoke("get_panel_countries"), null);
     state.panelCountries = res;
@@ -499,7 +526,7 @@
     maybePlayCountryUnlocks();
   }
 
-  function renderPanelCountries(pendingCode = null, landedCode = null) {
+  function renderPanelCountries(pendingCode = null, landedCode = null, fadeCodes = null) {
     const card = $("#countriesCard");
     if (!card) return;
     const pc = state.panelCountries;
@@ -514,8 +541,10 @@
       ? (b.count - a.count || a.first_date.localeCompare(b.first_date) || a.code.localeCompare(b.code))
       : (a.first_date.localeCompare(b.first_date) || a.code.localeCompare(b.code)));
 
-    $("#countriesCount").textContent = t(visible.length === 1 ? "panel.countries_count_1" : "panel.countries_count", { n: nf.format(visible.length) });
-    const newYr = visible.filter((c) => c.is_this_year).length;
+    // the chips say the true totals from the start, also while new countries are still arriving
+    const total = pc.countries.length;
+    $("#countriesCount").textContent = t(total === 1 ? "panel.countries_count_1" : "panel.countries_count", { n: nf.format(total) });
+    const newYr = pc.countries.filter((c) => c.is_this_year).length;
     const nyEl = $("#countriesNewYear");
     nyEl.hidden = newYr <= 0;
     if (newYr > 0) nyEl.textContent = t("panel.countries_new_year", { n: nf.format(newYr) });
@@ -527,7 +556,7 @@
 
     $("#countriesBadges").innerHTML = shown.map((c) => {
       const pending = c.code === pendingCode ? " tile-pending" : "";
-      const landed = c.code === landedCode ? " tile-landed" : "";
+      const landed = c.code === landedCode ? " tile-landed" : fadeCodes?.has(c.code) ? " tile-fade" : "";
       const active = c.code === state.countrySelected ? " active" : "";
       const isNew = state.countryNewSession.has(c.code) || c.is_this_year;
       return `<button type="button" class="c-badge${pending}${landed}${active}" data-code="${esc(c.code)}">${window.CountryUnlock.flagHtml(c.code, "flag-sm")}<span class="c-badge-name">${esc(window.COUNTRIES.name(c.code, lang))}</span><span class="c-badge-n${isNew ? " is-new" : ""}">${nf.format(c.count)}</span></button>`;
@@ -582,7 +611,8 @@
       const latestPending = new Set(latest.pending.filter((code) => state.countryHidden.has(code)));
       const items = latest.countries.filter((c) => latestPending.has(c.code));
       if (!items.length) return;
-      countryRunner.run(items, !!latest.is_initial_cascade);
+      if (items.length > BULK_OVER) placeCountries(items);
+      else countryRunner.run(items, items.length > 1);
     } finally {
       state.countryUnlockChecking = false;
     }
@@ -590,7 +620,6 @@
 
   // ------------------------------------------------------------ milestones
   const MS_RECENT = 3;
-  const MS_PLAY_MAX = 3;
 
   async function loadMilestones() {
     const res = await safe(() => invoke("get_milestones"), null);
@@ -601,7 +630,7 @@
   }
 
   /** The Panel card (the latest earned milestones) and the Milestones page. `landedKey` marks the row that just arrived. */
-  function renderMilestones(landedKey = null) {
+  function renderMilestones(landedKey = null, fadeKeys = null) {
     const M = window.Milestones;
     const ms = state.ms;
     const card = $("#milestonesCard");
@@ -612,7 +641,8 @@
       const rows = M.latest(items, MS_RECENT).map((it) => {
         const hide = state.msHidden.has(it.key);
         const html = M.rowHtml(it, nf);
-        return hide ? html.replace('class="ms-row"', 'class="ms-row tile-pending"') : landedKey === it.key ? html.replace('class="ms-row"', 'class="ms-row tile-landed"') : html;
+        const extra = hide ? "tile-pending" : landedKey === it.key ? "tile-landed" : fadeKeys?.has(it.key) ? "tile-fade" : "";
+        return extra ? html.replace('class="ms-row"', `class="ms-row ${extra}"`) : html;
       });
       $("#msRecent").innerHTML = rows.join("");
     }
@@ -693,6 +723,8 @@
   /** Plays the milestones that are waiting: after the new countries, only while the Panel is open and the window seen. */
   async function maybePlayMilestones() {
     if (state.msChecking || countryRunner.isActive() || document.hidden || state.page !== "panel" || $("#panelData").hidden) return;
+    const hold = (state.arrivalHoldUntil || 0) - Date.now();
+    if (hold > 0) { clearTimeout(state.arrivalTimer); state.arrivalTimer = setTimeout(maybePlayMilestones, hold + 50); return; }
     const pc = state.panelCountries;
     if (pc?.pending?.some((code) => state.countryHidden.has(code))) return; // the countries go first
     const groups = window.Milestones.playGroups(state.ms?.pending);
@@ -703,16 +735,15 @@
       if (!visible || document.hidden || state.page !== "panel" || $("#panelData").hidden || countryRunner.isActive()) return;
       const now = window.Milestones.playGroups(state.ms?.pending);
       if (!now.length) return;
-      const play = now.slice(0, MS_PLAY_MAX);
-      const rest = now.slice(MS_PLAY_MAX);
-      if (rest.length) {
-        // what does not play is only counted: shown at once and marked seen
-        for (const g of rest) state.msHidden.delete(g.key);
-        markMilestonesSeen(rest);
-        renderMilestones();
-        toast(t(rest.length === 1 ? "ms.more_toast_one" : "ms.more_toast", { n: nf.format(rest.length) }), false);
+      if (now.length > BULK_OVER) {
+        // too many to play: shown at once with one short fade and one line, and marked seen
+        for (const g of now) state.msHidden.delete(g.key);
+        markMilestonesSeen(now);
+        renderMilestones(null, new Set(now.map((g) => g.key)));
+        toast(t("ms.many_toast", { n: nf.format(now.length) }), false);
+        return;
       }
-      countryRunner.runMilestones(play);
+      countryRunner.runMilestones(now);
     } finally {
       state.msChecking = false;
     }
@@ -734,7 +765,7 @@
 
   function showCitingForCountry(code) {
     go(() => {
-      Object.assign(state.cw, { article: "", query: "", shown: 200, country: code || "", venue: "", date: "", period: null, type: "", oa: "", field: "", noSelf: false, sort: "date" });
+      Object.assign(state.cw, { article: "", query: "", shown: 200, country: code || "", venue: "", date: "", period: null, type: "", oa: "", field: "", noSelf: false, year: "", sort: "date" });
       $("#citingSearch").value = "";
       showPage("citing");
     });
@@ -837,7 +868,7 @@
 
   // ------------------------------------------------------------ articles
   const scholarUrl = (ids) => `https://scholar.google.com/scholar?oi=bibs&hl=${window.I18N.lang}&cites=${encodeURIComponent(ids)}&scisbd=1`;
-  const doiUrl = (doi) => "https://doi.org/" + encodeURI(doi);
+  const doiUrl = (doi) => "https://doi.org/" + encodeURI(doi).replace(/[?#]/g, encodeURIComponent);
   const missingDoi = () => state.articles.filter((a) => !a.doi);
 
   function renderDoiBar() {
@@ -865,19 +896,19 @@
     const q = state.query.trim().toLocaleLowerCase(loc());
     let rows = state.articles.filter((a) => (!q || `${a.title} ${a.authors} ${a.venue}`.toLocaleLowerCase(loc()).includes(q)) && (!state.doiOnly || !a.doi));
     const { key, dir } = state.sort;
-    rows = rows.slice().sort((a, b) => {
-      let r;
-      if (key === "title") r = a.title.localeCompare(b.title, loc());
-      else r = (a[key] ?? -1) - (b[key] ?? -1);
-      return r * dir || a.title.localeCompare(b.title, loc());
-    });
+    rows = sortedArticles(rows);
     renderDoiBar();
     $("#articleCount").textContent = t("articles.count", { n: nf.format(rows.length) });
     $$("#articleTable th[data-sort]").forEach((th) => {
       const old = $(".sort", th); if (old) old.remove();
-      if (th.dataset.sort === key) th.insertAdjacentHTML("beforeend", `<span class="sort">${dir > 0 ? "&#xE70E;" : "&#xE70D;"}</span>`);
+      const active = th.dataset.sort === key;
+      th.setAttribute("aria-sort", active ? (dir > 0 ? "ascending" : "descending") : "none");
+      if (active) $(".th-sort", th).insertAdjacentHTML("beforeend", `<span class="sort" aria-hidden="true">${dir > 0 ? "&#xE70E;" : "&#xE70D;"}</span>`);
     });
     const body = $("#articleBody");
+    // redrawing the rows must not throw the keyboard focus away
+    const inBody = body.contains(document.activeElement) ? document.activeElement : null;
+    const focused = inBody?.closest("tr.row")?.dataset.key || inBody?.closest("tr.detail")?.dataset.for || null;
     Charts.disposeIn(body);
     if (!rows.length) {
       body.innerHTML = `<tr><td colspan="5" class="empty-row">${esc(state.articles.length ? t("articles.none_match") : t("articles.none"))}</td></tr>`;
@@ -888,7 +919,7 @@
       const doi = a.doi
         ? `<a href="#" class="doi-chip" data-url="${esc(doiUrl(a.doi))}" title="${esc(a.doi)}">DOI</a>`
         : `<button type="button" class="btn btn-outline doi-add" data-act="doi" data-key="${esc(a.key)}">${esc(t("art.add_doi"))}</button>`;
-      return `<tr class="row ${open ? "open" : ""}" data-key="${esc(a.key)}">
+      return `<tr class="row ${open ? "open" : ""}" data-key="${esc(a.key)}" tabindex="0" aria-expanded="${open}">
         <td><div class="title-cell"><span class="chev"></span><div class="title-body">
           <a href="#" class="title-link" data-url="${esc(a.url)}">${esc(a.title)}</a>${a.is_new ? `<span class="badge-new">${esc(t("articles.new"))}</span>` : ""}
           <div class="title-meta"><span class="venue">${esc(a.venue)}</span>${doi}</div>${idLine(a)}</div></div></td>
@@ -905,7 +936,14 @@
         <div class="detail-col detail-wide"><div class="detail-sub caption secondary">${esc(t("cw.in_article"))} <span class="d-citing-n"></span></div><div class="d-citing"></div></div>
       </div></td></tr>` : ""}`;
     }).join("");
+    if (focused) focusRow(focused);
     state.open.forEach(drawDetail);
+  }
+
+  const focusRow = (key) => { const row = $(`#articleBody tr.row[data-key="${CSS.escape(key)}"]`); if (row) row.focus({ preventScroll: true }); };
+  function toggleRow(key) {
+    if (state.open.has(key)) state.open.delete(key); else state.open.add(key);
+    renderArticles();
   }
 
   /** OpenAlex count, how the match was made and links for one article's backfill record. */
@@ -977,7 +1015,10 @@
     }
     $(".d-match", row).innerHTML = matchHtml(bfd);
     const art = state.articles.find((a) => a.key === key);
-    $(".d-actions", row).innerHTML = actionsHtml(key, bfd, art);
+    const actions = $(".d-actions", row);
+    const act = actions.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+    actions.innerHTML = actionsHtml(key, bfd, art);
+    if (act) $(`[data-act="${act}"]`, actions)?.focus({ preventScroll: true });
     const [sum, list] = changesHtml(key, ch);
     $(".d-sum", row).innerHTML = sum;
     $(".d-changes", row).innerHTML = list;
@@ -1021,7 +1062,34 @@
     drawDetail(key);
   }
 
+  /** The articles in the order of the table (without its search filter). */
+  function sortedArticles(list = state.articles) {
+    const { key, dir } = state.sort;
+    return list.slice().sort((a, b) => {
+      let r;
+      if (key === "title") r = a.title.localeCompare(b.title, loc());
+      else r = (a[key] ?? -1) - (b[key] ?? -1);
+      return r * dir || a.title.localeCompare(b.title, loc());
+    });
+  }
+  /** The next article after `key` that still has no DOI (wrapping around), or null. */
+  function nextWithoutDoi(key) {
+    const list = sortedArticles();
+    const i = list.findIndex((a) => a.key === key);
+    for (let j = 1; j < list.length; j++) {
+      const a = list[(i + j) % list.length];
+      if (!a.doi && !state.doiSaved.has(a.key)) return a;
+    }
+    return null;
+  }
+
   function openDoiDialog(key) {
+    state.doiOpener = document.activeElement;
+    state.doiSaved = new Set();
+    $("#doiDialog").hidden = false;
+    fillDoiDialog(key);
+  }
+  function fillDoiDialog(key) {
     const art = state.articles.find((a) => a.key === key);
     const cached = state.bf.get(key);
     state.doiKey = key;
@@ -1029,11 +1097,23 @@
     $("#doiInput").value = cached?.override?.doi || cached?.match?.doi || art?.doi || "";
     $("#doiError").hidden = true;
     $("#doiPaste").hidden = !navigator.clipboard?.readText;
-    $("#doiDialog").hidden = false;
+    $("#doiNext").hidden = !nextWithoutDoi(key);
+    doiBusy(false);
     $("#doiInput").focus();
     $("#doiInput").select();
   }
-  function closeDoiDialog() { $("#doiDialog").hidden = true; state.doiKey = null; }
+  function doiBusy(busy, waiting) {
+    $("#doiSave").disabled = $("#doiNext").disabled = busy;
+    $("#doiWait").hidden = !waiting;
+  }
+  function closeDoiDialog() {
+    if (!$("#doiWait").hidden) state.scanUserStart = false;
+    state.doiSeq++; // a save that is still waiting for a running lookup is given up
+    $("#doiDialog").hidden = true;
+    state.doiKey = null;
+    doiBusy(false);
+    focusBack(state.doiOpener);
+  }
   async function pasteDoi() {
     try {
       const text = (await navigator.clipboard.readText()).trim();
@@ -1041,25 +1121,54 @@
     } catch { /* clipboard access was refused: the user can type or paste with Ctrl+V */ }
     $("#doiInput").focus();
   }
-  async function saveDoi(ev) {
-    ev.preventDefault();
+  /** A DOI cannot be stored while a lookup runs (the one the previous save started, too): wait for it. */
+  async function setDoiWhenFree(key, doi, seq) {
+    let misses = 0;
+    for (;;) {
+      try { return await invoke("set_article_doi", { key, doi }); } catch (e) {
+        const info = await safe(() => invoke("get_backfill_info"), null);
+        if (seq !== state.doiSeq) return null;
+        if (!info?.progress?.running && ++misses > 1) throw e;
+        doiBusy(true, true);
+        await new Promise((r) => setTimeout(r, 1200));
+        if (seq !== state.doiSeq) return null;
+      }
+    }
+  }
+  /** `next`: go on to the next article without a DOI instead of closing. */
+  async function saveDoi(ev, next) {
+    ev?.preventDefault();
     const key = state.doiKey;
     const doi = $("#doiInput").value.trim();
     const err = $("#doiError");
     if (!doi) { err.textContent = t("art.err_doi_empty"); err.hidden = false; return; }
-    $("#doiSave").disabled = true;
-    state.scanUserStart = true;
+    if ($("#doiSave").disabled) return;
+    const seq = ++state.doiSeq;
+    err.hidden = true;
+    doiBusy(true);
+    // while the person goes on typing DOIs the scan sheet must not open and take the focus
+    state.scanUserStart = !next;
     try {
-      const status = await invoke("set_article_doi", { key, doi });
+      const status = await setDoiWhenFree(key, doi, seq);
+      if (status === null || seq !== state.doiSeq) return;
       if (status !== "started") state.scanUserStart = false;
+      state.doiSaved.add(key);
+      const following = next ? nextWithoutDoi(key) : null;
+      if (following) {
+        overrideDone(status, key);
+        fillDoiDialog(following.key);
+        return;
+      }
       closeDoiDialog();
+      // the button that opened the dialog goes away with the new DOI: the article's row keeps the focus
+      focusRow(key);
       overrideDone(status, key);
     } catch (e) {
+      if (seq !== state.doiSeq) return;
       state.scanUserStart = false;
       err.textContent = String(e);
       err.hidden = false;
-    } finally {
-      $("#doiSave").disabled = false;
+      doiBusy(false);
     }
   }
   async function rejectMatch(key) {
@@ -1595,19 +1704,41 @@
     state.open.forEach(drawDetail);
   }
 
+  // ------------------------------------------------------------ dialogs
+  /** Every dialog: Escape closes it wherever the focus is, Tab stays inside it. */
+  function modalKeys(dlg, close) {
+    document.addEventListener("keydown", (e) => {
+      if (dlg.hidden || (e.key !== "Escape" && e.key !== "Tab")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") { close(); return; }
+      const f = [...dlg.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"], [data-ms-url]')].filter((x) => !x.disabled && x.offsetParent !== null);
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      f[e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i + 1) % f.length].focus();
+    }, true);
+  }
+  /** Puts the focus back on what opened a dialog; when that is gone, on the page's entry in the sidebar. */
+  function focusBack(opener) {
+    if (opener && opener !== document.body && opener.isConnected && opener.offsetParent !== null && !opener.disabled) opener.focus();
+    else $(".nav-item.selected")?.focus();
+  }
+
+  let answerBackfill = null;
   /** Fluent choice dialog: resolves true for "look up history too", false for "start from today". */
   function askBackfill() {
     return new Promise((resolve) => {
       const dlg = $("#bfDialog");
       const yes = $("#bfDlgYes"), no = $("#bfDlgNo");
+      const opener = document.activeElement;
       const done = (v) => {
+        answerBackfill = null;
         dlg.hidden = true;
         yes.onclick = no.onclick = null;
-        document.removeEventListener("keydown", onKey, true);
+        focusBack(opener);
         resolve(v);
       };
-      const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(false); } };
-      document.addEventListener("keydown", onKey, true);
+      answerBackfill = done;
       yes.onclick = () => done(true);
       no.onclick = () => done(false);
       dlg.hidden = false;
@@ -2004,7 +2135,7 @@
         const date = `${cal.month}-${pad2(day)}`;
         const info = cal.days.get(date);
         const up = info?.scholar_up || 0, down = info?.scholar_down || 0, oa = info?.openalex || 0;
-        const n = up + oa;
+        const n = Math.max(up, oa); // not the sum, see loadYear
         const lvl = n >= 5 ? 4 : n >= 3 ? 3 : n === 2 ? 2 : n === 1 ? 1 : 0;
         const tail = !!oaLatest && date > oaLatest && date <= today && cal.source !== "scholar";
         const isSel = s && (date === s.from || date === s.to);
@@ -2015,7 +2146,7 @@
         if (oa) parts.push(t("cal.aria_oa", { n: oa }));
         if (!parts.length) parts.push(t("cal.aria_none"));
         if (tail) parts.push(t("an.tail_label"));
-        html += `<button type="button" role="gridcell" class="mc-day${lvl ? " i" + lvl : ""}${date === today ? " today" : ""}${isSel ? " sel" : ""}${inRange ? " inrange" : ""}${tail ? " tail" : ""}" data-date="${date}" tabindex="${date === focus ? 0 : -1}" aria-selected="${isSel || inRange ? "true" : "false"}" aria-label="${esc(longDay(date) + " — " + parts.join(", "))}">
+        html += `<button type="button" role="gridcell" class="mc-day${lvl ? " i" + lvl : ""}${date === today ? " today" : ""}${isSel ? " sel" : ""}${inRange ? " inrange" : ""}${tail ? " tail" : ""}" data-date="${date}" tabindex="${date === focus ? 0 : -1}" title="${esc(parts.join("\n"))}" aria-selected="${isSel || inRange ? "true" : "false"}" aria-label="${esc(longDay(date) + " — " + parts.join(", "))}">
           <span class="mc-n">${day}</span>
           <span class="mc-dots">${up ? '<i class="dot sc"></i>' : ""}${oa ? '<i class="dot oa"></i>' : ""}${down ? '<i class="dot dn"></i>' : ""}</span>
           ${n ? `<span class="mc-badge">${nf.format(n)}</span>` : ""}</button>`;
@@ -2191,7 +2322,7 @@
     const s = state.cal.sel;
     if (!s) return;
     go(() => {
-      Object.assign(state.cw, { article: state.cal.article, country: "", venue: "", query: "", shown: 200, date: "", period: null, type: "", oa: "", field: "", noSelf: false, sort: "date" });
+      Object.assign(state.cw, { article: state.cal.article, country: "", venue: "", query: "", shown: 200, date: "", period: null, type: "", oa: "", field: "", noSelf: false, year: "", sort: "date" });
       if (s.from === s.to) state.cw.date = s.from;
       else state.cw.period = { from: keyMsOf(s.from), to: keyMsOf(s.to) + DAY_MS - 1, label: s.whole ? monthLabel(s.from.slice(0, 7), true) : `${shortDay(s.from)} – ${shortDay(s.to)}` };
       $("#citingSearch").value = "";
@@ -2260,7 +2391,9 @@
     const res = await safe(() => invoke("get_calendar_days", { from: `${plan.y0}-01-01`, to: `${plan.y1}-12-31`, source: cal.source, article: cal.article }), null);
     if (!res || key !== heatKey(heatPlan())) return;
     cal.yearKey = key;
-    cal.yearDays = new Map(res.days.map((d) => [d.date, d.scholar_up + d.openalex]).filter((d) => d[1] > 0));
+    // never the sum: a Scholar increase and a citing work published that day can be the same citation
+    cal.yearDays = new Map(res.days.map((d) => [d.date, Math.max(d.scholar_up, d.openalex)]).filter((d) => d[1] > 0));
+    cal.yearParts = new Map(res.days.map((d) => [d.date, [d.scholar_up, d.openalex]]));
     renderYearHeat();
   }
 
@@ -2272,25 +2405,26 @@
     if (cal.yearKey !== heatKey(plan)) { return; }
     let days = cal.yearDays;
     if (plan.clip) days = new Map(Array.from(days).filter(([d]) => d >= plan.clip.from && d <= plan.clip.to));
-    const sumIn = (a, b) => { let n = 0; for (const [d, c] of days) if (d >= a && d <= b) n += c; return n; };
+    // days with something on them, not a sum: a Scholar increase and a citing work can be the same citation
+    const activeIn = (a, b) => { let n = 0; for (const d of days.keys()) if (d >= a && d <= b) n++; return t(n === 1 ? "cal.heat_days_1" : "cal.heat_days", { n: nf.format(n) }); };
     let rows = [];
     if (plan.mode === "roll") {
       const a = isoDay0(plan.start), b = isoDay0(plan.end);
-      rows = [{ label: t("cal.heat_roll"), sub: nf.format(sumIn(a, b)), caption: `${heatMonthYear(plan.start)} – ${heatMonthYear(plan.end)}`, start: plan.start, end: plan.end }];
+      rows = [{ label: t("cal.heat_roll"), sub: activeIn(a, b), caption: `${heatMonthYear(plan.start)} – ${heatMonthYear(plan.end)}`, start: plan.start, end: plan.end }];
     } else {
       let y0 = plan.y0, y1 = plan.y1;
       if (plan.trim) {
         const ys = Array.from(days.keys()).map((d) => Number(d.slice(0, 4)));
         if (ys.length) { y0 = Math.min(...ys); y1 = Math.max(...ys); } else { y0 = 1; y1 = 0; }
       }
-      for (let y = y1; y >= y0; y--) rows.push({ label: String(y), sub: nf.format(sumIn(`${y}-01-01`, `${y}-12-31`)), start: Date.UTC(y, 0, 1), end: Date.UTC(y, 11, 31) });
+      for (let y = y1; y >= y0; y--) rows.push({ label: String(y), sub: activeIn(`${y}-01-01`, `${y}-12-31`), start: Date.UTC(y, 0, 1), end: Date.UTC(y, 11, 31) });
     }
     if (!days.size) rows = [];
     const pal = window.CitersLib.palette(Charts.ctx());
     const oaLatest = state.analysis.trend.oa_latest;
     const tailFrom = cal.source !== "scholar" && oaLatest && oaLatest.length >= 10 ? addDays(oaLatest.slice(0, 10), 1) : "";
     window.YearHeat.mount(el, {
-      rows, days, selected: cal.sel && cal.sel.from === cal.sel.to ? cal.sel.from : "", today: todayIso(), tailFrom, t, loc: loc(),
+      rows, days, parts: cal.yearParts, nf, selected: cal.sel && cal.sel.from === cal.sel.to ? cal.sel.from : "", today: todayIso(), tailFrom, t, loc: loc(),
       palette: { seq: pal.seq, cell: pal.cell }, emptyText: t("cal.heat_empty"),
       onPick: (d) => { selectDay(d); cal.month = d.slice(0, 7); renderCalendarTab(); const m = $("#calDetail"); if (m) m.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); },
     });
@@ -2331,7 +2465,7 @@
     const hist = state.analysis?.trend.hist[0]?.[0];
     $("#repFrom").value = isoDay(new Date(r.from ?? (hist ?? first)));
     $("#repTo").value = isoDay(new Date(r.to ?? Date.now()));
-    $("#repLang").value = window.I18N.lang;
+    localStorage.setItem("cf.view", "report"); // this button is about the report
     go(() => showPage("report"));
   }
 
@@ -2346,7 +2480,7 @@
   }
   async function loadDist() { state.dist = await safe(() => invoke("get_distribution"), state.dist); renderDist(); }
 
-  const citingUrl = (c) => (c.doi ? "https://doi.org/" + encodeURI(c.doi) : "https://openalex.org/" + c.id);
+  const citingUrl = (c) => (c.doi ? "https://doi.org/" + encodeURI(c.doi).replace(/[?#]/g, encodeURIComponent) : "https://openalex.org/" + c.id);
 
   /** One entry per citing work, with the list of my articles it cites. */
   function groupCiting(rows) {
@@ -2392,6 +2526,7 @@
       (!cw.oa || L.names.oaKey(g.oa) === cw.oa) &&
       (!cw.field || g.field === cw.field) &&
       (!cw.noSelf || !g.self) &&
+      (!cw.year || g.date.slice(0, 4) === cw.year) &&
       (!q || `${g.title} ${g.venue} ${g.authors} ${g.articles.map((a) => a.title).join(" ")}`.toLocaleLowerCase(loc()).includes(q)));
     const dir = cw.dir;
     if (cw.sort === "ojp") {
@@ -2417,6 +2552,23 @@
     sel.innerHTML = `<option value="">${esc(t("cw.all_articles"))}</option>` + items.map(([k, title]) => `<option value="${esc(k)}">${esc(shortText(title, 70))}</option>`).join("");
     if (state.cw.article && !seen.has(state.cw.article)) state.cw.article = "";
     sel.value = state.cw.article;
+  }
+
+  function fillYearFilter() {
+    const years = [...new Set((state.citingGroups || []).map((g) => g.date.slice(0, 4)))].sort().reverse();
+    if (!years.includes(state.cw.year)) state.cw.year = "";
+    $("#citingYear").innerHTML = `<option value="">${esc(t("cf.all_years"))}</option>` + years.map((y) => `<option value="${esc(y)}">${esc(y)}</option>`).join("");
+    $("#citingYear").value = state.cw.year;
+  }
+  /** "öz atıf / öz atıf değil": the correction counts for this work everywhere (the backend then sends data-updated). */
+  async function setSelf(id, value) {
+    const g = (state.citingGroups || []).find((x) => x.id === id);
+    if (!g) return;
+    try {
+      await invoke("set_citation_mark", { article_key: g.articles[0].key, citing_id: id, patch: { self_override: value } });
+      await loadCiting();
+      $(`#citingBody [data-self="${CSS.escape(id)}"]`)?.focus();
+    } catch (e) { toast(e?.message || String(e), true); }
   }
 
   /** Removable chips of the active filters (country / venue from the charts, date / period from the calendar). */
@@ -2472,6 +2624,7 @@
     renderDist();
     if (!has) return;
     fillArticleFilter();
+    fillYearFilter();
     fillCitingFilters();
     renderCitingChips();
     $$("#citingTable th[data-csort]").forEach((th) => {
@@ -2489,11 +2642,12 @@
     $("#citingBody").innerHTML = shown.length ? shown.map((g) => {
       const arts = g.articles.slice(0, 2).map((a) => `<div class="cw-art" title="${esc(a.title)}">${esc(shortText(a.title, 60))}</div>`).join("")
         + (g.articles.length > 2 ? `<div class="caption secondary">${esc(t("cw.more_articles", { n: g.articles.length - 2 }))}</div>` : "");
-      const countries = g.countries ? g.countries.split(",").map((c) => `<span class="chip" title="${esc(window.COUNTRIES.name(c, lang))}">${esc(c)}</span>`).join("") : "";
+      const countries = g.countries ? g.countries.split(",").map((c) => c.trim()).filter(Boolean).map((c) => `<span class="chip cw-country">${window.CountryUnlock.flagHtml(c, "flag-xs")}<span>${esc(window.COUNTRIES.name(c, lang))}</span></span>`).join("") : "";
       return `<tr>
         <td class="num cw-date" style="text-align:left">${esc(fmtCitingDate(g.date, g.precision))}</td>
         <td><a href="#" class="title-link" data-url="${esc(citingUrl(g))}">${esc(g.title || "—")}</a>
-          <div class="title-meta">${esc(shortText(g.authors, 110))}${g.cited != null ? ` · ${esc((g.cited === 1 ? t("cw.cited_meta.one", { n: nf.format(g.cited) }) : t("cw.cited_meta.many", { n: nf.format(g.cited) })))}` : ""}</div>${countries ? `<div class="chips cw-countries">${countries}</div>` : ""}</td>
+          <div class="title-meta">${esc(shortText(g.authors, 110))}${g.cited != null ? ` · ${esc((g.cited === 1 ? t("cw.cited_meta.one", { n: nf.format(g.cited) }) : t("cw.cited_meta.many", { n: nf.format(g.cited) })))}` : ""}</div>${countries ? `<div class="chips cw-countries">${countries}</div>` : ""}
+          <div class="cw-self${g.self ? " is-self" : ""}">${g.self ? `<span>${esc(t("cf.self"))}</span>` : ""}<button type="button" class="btn btn-link" data-self="${esc(g.id)}" data-value="${g.self ? 0 : 1}">${esc(t(g.self ? "cf.not_self" : "cf.is_self"))}</button></div></td>
         <td>${esc(g.venue || "—")}</td>
         <td class="col-ojp">${L.ojp.badge(g)}</td>
         <td class="cw-arts">${arts}</td></tr>`;
@@ -2579,12 +2733,22 @@
   function renderReportPage() {
     const first = state.series[0]?.t;
     state.firstDay = first ? isoDay(new Date(first)) : null;
-    if (!$("#repFrom").value) {
-      setReportRange("12m");
-      $("#repLang").value = window.I18N.lang;
-    }
+    if (!state.repLangPicked) $("#repLang").value = window.I18N.lang;
+    if (!$("#repFrom").value) setReportRange("12m");
     $("#repCreate").disabled = noProfile() || !state.overview?.snapshot;
   }
+
+  /** The Report page has two views; the last one used is remembered. */
+  function setRepView(view, remember) {
+    const cf = view === "cf";
+    if (remember) localStorage.setItem("cf.view", view);
+    $("#cfView").hidden = !cf;
+    $("#repViewReport").hidden = cf;
+    $$("#repView button").forEach((b) => { const on = b.dataset.view === view; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+    if (cf) window.CitationFile.refresh();
+    else { window.CitationFile.leave(); renderReportPreview(); }
+  }
+  const repView = () => (localStorage.getItem("cf.view") === "cf" ? "cf" : "report");
 
   function reportInfo(text, err) {
     const bar = $("#reportInfo");
@@ -2644,13 +2808,16 @@
   let previewTimer = 0;
   function scheduleReportPreview() { clearTimeout(previewTimer); previewTimer = setTimeout(renderReportPreview, 150); }
   async function renderReportPreview() {
-    if (state.page !== "report") return;
+    if (state.page !== "report" || $("#repViewReport").hidden) return;
     const grid = $("#repPreviewGrid");
     if (!state.analysis) { await loadAnalysis(); if (!state.analysis) return; }
     if (!state.citingLoaded) await loadCiting();
     const a = state.analysis;
     const range = reportRangeMs();
     const charts = reportCharts();
+    const heat = charts.includes("calendar") ? await safe(() => invoke("get_calendar_days", { from: $("#repFrom").value, to: $("#repTo").value, source: "all", article: "" }), null) : null;
+    if (state.page !== "report") return;
+    const heatDays = heat ? heat.days.map((x) => [x.date, Math.max(x.scholar_up, x.openalex)]).filter((x) => x[1] > 0) : null;
     Charts.disposeIn(grid);
     const groups = (state.citingGroups || []).filter((g) => spanTouches(g, range.from, range.to));
     $("#repPreviewSummary").textContent = t("rep.preview_sum", { charts: charts.length, n: nf.format(groups.length) });
@@ -2663,21 +2830,22 @@
       period: () => Charts.build.period(a, Charts.ctx({ ...base, gran, oaLatest: a.trend.oa_latest })),
       article: () => Charts.build.stacked(a, Charts.ctx(base)),
       index: () => Charts.build.indices(a, Charts.ctx(base)),
-      calendar: () => Charts.build.calendar(a, Charts.ctx({ ...base, year: Math.min(Math.max(endYear, a.calendar.years[0] ?? endYear), a.calendar.years[a.calendar.years.length - 1] ?? endYear) })),
+      calendar: () => {
+        const years = heatDays?.length ? heatDays.map((x) => Number(x[0].slice(0, 4))) : a.calendar.years;
+        const year = years.length ? Math.min(Math.max(endYear, Math.min(...years)), Math.max(...years)) : endYear;
+        return Charts.build.calendar(a, Charts.ctx({ ...base, year, days: heatDays || undefined }));
+      },
       dist: () => {
         const d = distOf(groups);
         const lang = window.I18N.lang;
         return Charts.build.bars(d.countries, Charts.ctx({ labelOf: (k) => window.COUNTRIES.name(k, lang), total: d.withCountry, print: true }));
       },
     };
-    for (const id of charts) {
-      if (id.startsWith("cit")) {
-        const tile = document.createElement("div");
-        tile.className = "prev-tile";
-        tile.innerHTML = `<div class="prev-t">${esc(t("rep.c_" + id))}</div><div class="prev-chart"><div class="prev-empty">${esc(t("rep.preview_cit"))}</div></div>`;
-        grid.appendChild(tile);
-        continue;
-      }
+    // the text sections have no thumbnail: they are named in one line under the grid
+    const sections = charts.filter((id) => id.startsWith("cit")).map((id) => t("rep.c_" + id));
+    $("#repPreviewMore").hidden = !sections.length;
+    $("#repPreviewMore").textContent = sections.length ? t("rep.preview_more", { list: sections.join(", ") }) : "";
+    for (const id of charts.filter((x) => !x.startsWith("cit"))) {
       const tile = document.createElement("div");
       tile.className = "prev-tile";
       const box = document.createElement("div");
@@ -2768,6 +2936,8 @@
   }
 
   // ------------------------------------------------------------ navigation / wiring
+  /** Pages that have nothing to say before a profile is entered: they all show the same way to the setup. */
+  const NEEDS_PROFILE = new Set(["articles", "citing", "analysis", "milestones", "report"]);
   function showPage(name) {
     const prev = state.page;
     // only a cross-page link (go) keeps the way back; the sidebar and everything else starts afresh
@@ -2781,11 +2951,14 @@
     if (name === "settings") loadBfInfo();
     if (name === "credits" && prev !== "credits") state.credFrom = prev === "help" ? "help" : "settings";
     $$(".nav-item").forEach((b) => b.classList.toggle("selected", b.dataset.page === name || (name === "credits" && b.dataset.page === "settings")));
-    $$(".page").forEach((p) => { p.hidden = p.id !== "page-" + name; });
+    const blocked = noProfile() && NEEDS_PROFILE.has(name);
+    $("#noProfile").hidden = !blocked;
+    $$(".page").forEach((p) => { p.hidden = blocked || p.id !== "page-" + name; });
     hideTip();
     renderVisit();
     renderBudget();
     if (prev !== name) closeMsDetail(false);
+    if (blocked) { $("#doiBar").hidden = true; renderBack(); return; }
     if (name === "milestones") renderMilestonesPage();
     if (name === "panel") { renderMini(); renderRecent(); renderPanelCountries(); renderMilestones(); maybePlayCountryUnlocks(); maybePlayMilestones(); }
     if (name === "articles") loadArticles();
@@ -2793,7 +2966,8 @@
     if (name === "log") loadLog();
     if (name === "citing") { loadCiting(); loadDist(); }
     if (name === "analysis") { renderAnalysis(); loadAnalysis(); loadRisers(); }
-    if (name === "report") { renderReportPage(); renderReportPreview(); }
+    if (name === "report") { renderReportPage(); setRepView(repView(), false); }
+    else if (prev === "report") window.CitationFile.leave();
     if (name === "settings") { $("#infoBar").hidden = true; fillSettings(); loadKeyStatus(); }
     if (name === "help") renderHelp();
     if (name === "credits") loadCredits();
@@ -3160,7 +3334,7 @@
   /** Opens the Citing works page filtered to one article. */
   function showCitingFor(key) {
     go(() => {
-      Object.assign(state.cw, { article: key, query: "", shown: 200, country: "", venue: "", date: "", period: null, type: "", oa: "", field: "", noSelf: false, sort: "date" });
+      Object.assign(state.cw, { article: key, query: "", shown: 200, country: "", venue: "", date: "", period: null, type: "", oa: "", field: "", noSelf: false, year: "", sort: "date" });
       $("#citingSearch").value = "";
       showPage("citing");
     });
@@ -3171,7 +3345,7 @@
       const b = e.target.closest("button[data-clear]");
       if (!b) return;
       const k = b.dataset.clear;
-      if (k === "all") { st.country = ""; st.venue = ""; st.date = ""; st.period = null; if (kinds === "cw") Object.assign(st, { type: "", oa: "", field: "", noSelf: false, sort: "date", dir: -1 }); }
+      if (k === "all") { st.country = ""; st.venue = ""; st.date = ""; st.period = null; if (kinds === "cw") Object.assign(st, { type: "", oa: "", field: "", noSelf: false, year: "", sort: "date", dir: -1 }); }
       else if (k === "period") st.period = null;
       else if (k === "noSelf") st.noSelf = false;
       else if (k === "sort") { st.sort = "date"; st.dir = -1; }
@@ -3253,18 +3427,11 @@
     $("#updDlgLater").addEventListener("click", closeUpdateDialog);
     $("#updDlgNow").addEventListener("click", () => { closeUpdateDialog(); installUpdate(); });
     $("#updDialog").addEventListener("click", (e) => { if (e.target === $("#updDialog")) closeUpdateDialog(); });
-    document.addEventListener("keydown", (e) => {
-      if ($("#updDialog").hidden) return;
-      if (e.key === "Escape") { e.preventDefault(); closeUpdateDialog(); return; }
-      if (e.key === "Tab") {
-        const f = [$("#updDlgNotes"), $("#updDlgLater"), $("#updDlgNow")].filter((x) => x.offsetParent !== null);
-        const i = f.indexOf(document.activeElement);
-        e.preventDefault();
-        f[e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i + 1) % f.length].focus();
-      }
-    });
+    modalKeys($("#updDialog"), closeUpdateDialog);
     $("#refreshBtn").addEventListener("click", refreshNow);
+    $("#noProfileBtn").addEventListener("click", () => { showPage("panel"); $("#setupProfile").focus(); });
     $("#emptyRefresh").addEventListener("click", refreshNow);
+    $("#blockedHelp").addEventListener("click", () => { showPage("help"); $("#help-block").scrollIntoView({ block: "start" }); });
     $("#setupForm").addEventListener("submit", startSetup);
     $("#setupProfile").addEventListener("input", updateSetupValidity);
     $("#setupOrcid").addEventListener("input", updateSetupValidity);
@@ -3307,17 +3474,7 @@
       const l = e.target.closest && e.target.closest("[data-ms-url]");
       if (l && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openLink(l.dataset.msUrl); }
     });
-    document.addEventListener("keydown", (e) => {
-      if (msDlg.hidden) return;
-      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeMsDetail(); return; }
-      if (e.key === "Tab") {
-        const f = [...msDlg.querySelectorAll("button:not([disabled]), [data-ms-url]")];
-        if (!f.length) return;
-        const first = f[0], last = f[f.length - 1];
-        if (e.shiftKey && (document.activeElement === first || !msDlg.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && (document.activeElement === last || !msDlg.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
-      }
-    }, true);
+    modalKeys(msDlg, () => closeMsDetail());
     $("#cdViewCiting").addEventListener("click", () => { if (state.countrySelected) showCitingForCountry(state.countrySelected); });
     $("#cdClose").addEventListener("click", () => { state.countrySelected = null; renderPanelCountries(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { maybePlayCountryUnlocks(); maybePlayMilestones(); } });
@@ -3359,6 +3516,14 @@
     $("#fcGoalSave").addEventListener("click", saveGoal);
     $("#fcGoal").addEventListener("keydown", (e) => { if (e.key === "Enter") saveGoal(); });
     $("#anReport").addEventListener("click", reportThisPeriod);
+    window.CitationFile.init({
+      invoke, modalKeys, focusBack, toast, openLink,
+      isShown: () => state.page === "report" && !noProfile() && !$("#cfView").hidden,
+      historyOn: () => !!state.settings?.backfill_enabled,
+      enableHistory: async () => { await offerBackfill(); window.CitationFile.refresh(); },
+      articles: async () => { if (!state.articles.length) await loadArticles(); return state.articles.slice().sort((a, b) => (b.citations ?? 0) - (a.citations ?? 0)); },
+    });
+    $$("#repView button").forEach((b) => b.addEventListener("click", () => setRepView(b.dataset.view, true)));
     window.Citers.init({
       invoke, range: anRangeDays, openList: openCitersList, refresh: refreshNow, openHelp,
       resetRange: () => { state.an.range = "all"; renderAnalysis(); },
@@ -3448,10 +3613,13 @@
         return;
       }
       const row = e.target.closest("tr.row");
-      if (!row) return;
-      const k = row.dataset.key;
-      if (state.open.has(k)) { state.open.delete(k); } else state.open.add(k);
-      renderArticles();
+      if (row) toggleRow(row.dataset.key);
+    });
+    // Enter / Space on a focused row opens its detail (keys on the links and buttons inside keep their own meaning)
+    $("#articleBody").addEventListener("keydown", (e) => {
+      if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches("tr.row")) return;
+      e.preventDefault();
+      toggleRow(e.target.dataset.key);
     });
     $("#pickDirBtn").addEventListener("click", async () => {
       const dir = await safe(() => invoke("pick_folder"), null);
@@ -3461,7 +3629,8 @@
     $("#saveBtn").addEventListener("click", saveSettings);
     $("#doiForm").addEventListener("submit", saveDoi);
     $("#doiCancel").addEventListener("click", closeDoiDialog);
-    $("#doiDialog").addEventListener("keydown", (e) => { if (e.key === "Escape") closeDoiDialog(); });
+    modalKeys($("#doiDialog"), closeDoiDialog);
+    $("#doiNext").addEventListener("click", () => saveDoi(null, true));
     $("#updateNow").addEventListener("click", installUpdate);
     $("#updateLater").addEventListener("click", () => { $("#updateBar").hidden = true; });
     $("#checkUpdateBtn").addEventListener("click", checkUpdatesManually);
@@ -3477,6 +3646,8 @@
     // citing works
     $("#citingSearch").addEventListener("input", (e) => { state.cw.query = e.target.value; state.cw.shown = 200; renderCiting(); });
     $("#citingArticle").addEventListener("change", (e) => { state.cw.article = e.target.value; state.cw.shown = 200; renderCiting(); });
+    $("#citingYear").addEventListener("change", (e) => { state.cw.year = e.target.value; state.cw.shown = 200; renderCiting(); });
+    $("#citingBody").addEventListener("click", (e) => { const b = e.target.closest("button[data-self]"); if (b) setSelf(b.dataset.self, Number(b.dataset.value)); });
     for (const [sel, key] of [["#citingType", "type"], ["#citingOa", "oa"], ["#citingField", "field"]]) $(sel).addEventListener("change", (e) => { state.cw[key] = e.target.value; state.cw.shown = 200; renderCiting(); });
     $("#citingNoSelf").addEventListener("change", (e) => { state.cw.noSelf = e.target.checked; state.cw.shown = 200; renderCiting(); });
     $("#citingMore").addEventListener("click", () => { state.cw.shown += 300; renderCiting(); });
@@ -3507,16 +3678,8 @@
     });
     $("#licClose").addEventListener("click", closeLic);
     $("#licDialog").addEventListener("click", (e) => { if (e.target === $("#licDialog")) closeLic(); });
-    document.addEventListener("keydown", (e) => {
-      if ($("#licDialog").hidden) return;
-      if (e.key === "Escape") { e.preventDefault(); closeLic(); return; }
-      if (e.key === "Tab") {
-        const f = [$("#licText"), $("#licClose")];
-        const i = f.indexOf(document.activeElement);
-        e.preventDefault();
-        f[e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i + 1) % f.length].focus();
-      }
-    });
+    modalKeys($("#licDialog"), closeLic);
+    modalKeys($("#bfDialog"), () => answerBackfill && answerBackfill(false));
     $("#page-help").addEventListener("click", (e) => {
       const link = e.target.closest("a[data-url]");
       if (link) { e.preventDefault(); openLink(link.dataset.url); }
@@ -3530,6 +3693,7 @@
     // report
     $$("#repPresets button").forEach((b) => b.addEventListener("click", () => setReportRange(b.dataset.preset)));
     $("#repCreate").addEventListener("click", createReport);
+    $("#repLang").addEventListener("change", () => { state.repLangPicked = true; });
     $("#repCharts").addEventListener("change", scheduleReportPreview);
     $("#repCiters").addEventListener("change", scheduleReportPreview);
     $("#repFrom").addEventListener("change", scheduleReportPreview);

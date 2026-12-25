@@ -598,6 +598,25 @@ fn renewed_key(profile_id: &str) -> String {
     format!("milestones_renewed:{profile_id}")
 }
 
+/// Time the first citing works were seen while the first scan was still incomplete.
+fn first_scan_key(profile_id: &str) -> String {
+    format!("milestones_first_scan:{profile_id}")
+}
+
+/// True when scans have run but the picture is not complete: an article of the latest snapshot
+/// was never looked up, or the last run stopped on the budget or was cancelled.
+fn first_scan_unfinished(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM backfill_runs) AND (
+           EXISTS(SELECT 1 FROM article_citations c
+                  WHERE c.snapshot_id=(SELECT id FROM snapshots ORDER BY fetched_at DESC, id DESC LIMIT 1)
+                    AND NOT EXISTS(SELECT 1 FROM article_matches m WHERE m.article_key=c.article_key))
+           OR COALESCE((SELECT status IN ('paused_budget','cancelled') FROM backfill_runs ORDER BY id DESC LIMIT 1), 0))",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// Time the renewal started: the OpenAlex tiers are filled silently until the citing rows were read again.
 fn grace_key(profile_id: &str) -> String {
     format!("milestones_enrich_grace:{profile_id}")
@@ -692,6 +711,22 @@ fn evaluate(conn: &Connection, profile_id: &str, orcid: &str, now: DateTime<Utc>
     let openalex_ready = initialized(Source::OpenAlex)?;
     let when = db::ts(now);
 
+    // A first scan that is not complete yet (articles never looked up, or a run that stopped on
+    // the budget or by the user) stays part of the silent fill, for at most two weeks.
+    let unfinished = first_scan_unfinished(&tx)?;
+    let mut first_scan_waiting = false;
+    if !openalex_ready && openalex_present && unfinished {
+        let key = first_scan_key(profile_id);
+        let since = match db::get_state(&tx, &key)?.and_then(|s| db::parse_ts(&s)) {
+            Some(t) => t,
+            None => {
+                db::set_state(&tx, &key, &when)?;
+                now
+            }
+        };
+        first_scan_waiting = now - since < chrono::Duration::days(RENEWAL_GRACE_DAYS);
+    }
+
     // After the renewal the stored citing rows lack the author ids and subfields some milestones
     // count; what the second read adds is part of the silent fill, not news.
     let grace_started = db::get_state(&tx, &grace_key(profile_id))?;
@@ -702,6 +737,28 @@ fn evaluate(conn: &Connection, profile_id: &str, orcid: &str, now: DateTime<Utc>
         }
         None => false,
     };
+
+    // 2.3.0, once: `cited_articles` and `languages` changed their meaning in 2.2.0 but kept
+    // their keys, so tiers earned under the older, easier rule survived. This is the only case in
+    // which a milestone is taken back.
+    let openalex_complete = openalex_present && !scanning && !unfinished && db::unenriched_rows(&tx)? == 0;
+    // a tier is never taken back because the user marked a work as their own: wait while such a
+    // mark could lower the count
+    let marked_self: bool =
+        tx.query_row("SELECT EXISTS(SELECT 1 FROM citation_marks WHERE self_override=1)", [], |r| r.get(0))?;
+    for (key, ready) in [
+        ("cited_articles", env.scholar.is_some()),
+        ("languages", openalex_complete && !marked_self),
+    ] {
+        let guard = format!("milestones_recheck_v230:{profile_id}:{key}");
+        if !ready || db::get_state(&tx, &guard)?.is_some() {
+            continue;
+        }
+        if let Some((_, m)) = measured.iter().find(|(d, _)| d.key == key) {
+            tx.execute("DELETE FROM milestones WHERE profile_id=?1 AND key=?2 AND tier>?3", params![profile_id, key, m.value])?;
+            db::set_state(&tx, &guard, &when)?;
+        }
+    }
 
     for (d, m) in &measured {
         values.insert(d.key, m.value);
@@ -752,7 +809,7 @@ fn evaluate(conn: &Connection, profile_id: &str, orcid: &str, now: DateTime<Utc>
     // the silent fill is done once per source; OpenAlex waits until there is at least one citing work
     for (source, ready, can) in [
         (Source::Scholar, scholar_ready, env.scholar.is_some()),
-        (Source::OpenAlex, openalex_ready, !scanning && openalex_present),
+        (Source::OpenAlex, openalex_ready, !scanning && openalex_present && !first_scan_waiting),
     ] {
         if ready || !can {
             continue;
@@ -762,7 +819,15 @@ fn evaluate(conn: &Connection, profile_id: &str, orcid: &str, now: DateTime<Utc>
             renewing.retain(|s| s != source.as_str());
             continue;
         }
-        let n = silent_n.get(source.as_str()).map_or(0, |k| k.len());
+        // OpenAlex tiers may have been filled over several passes while the first scan ran
+        let n = match source {
+            Source::OpenAlex => {
+                let mut st = tx.prepare("SELECT DISTINCT key FROM milestones WHERE profile_id=?1")?;
+                let keys = st.query_map([profile_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                keys.iter().filter(|k| lookup(k).is_some_and(|d| d.source == source)).count()
+            }
+            Source::Scholar => silent_n.get(source.as_str()).map_or(0, |k| k.len()),
+        };
         if n > 0 {
             db::record_event(
                 &tx,
@@ -960,7 +1025,7 @@ pub struct WorkRef {
     pub year: i32,
     pub date: String,
     pub doi: String,
-    /// Where a click goes: the DOI, else the landing page, else the OpenAlex page.
+    /// Where a click goes: the DOI, else the OpenAlex page.
     pub url: String,
     pub countries: Vec<String>,
     /// Which of the user's articles it cites.
@@ -1015,13 +1080,7 @@ fn article_ref(env: &Env, key: &str) -> Option<ArticleRef> {
 }
 
 fn work_ref(env: &Env, w: &Work) -> WorkRef {
-    let url = if !w.doi.is_empty() {
-        format!("https://doi.org/{}", w.doi)
-    } else if !w.url.is_empty() {
-        w.url.clone()
-    } else {
-        format!("https://openalex.org/{}", w.id)
-    };
+    let url = db::work_url(&w.doi, &w.id);
     WorkRef {
         id: w.id.clone(),
         title: w.title.clone(),
@@ -1608,6 +1667,11 @@ mod tests {
         ] {
             citing(&conn, Row { id, article: art, date, authorships: if mine { &me } else { other_author() }, ..Row::default() });
         }
+        conn.execute_batch(
+            "INSERT INTO article_citations(snapshot_id, article_key, citations)
+             SELECT (SELECT MAX(id) FROM snapshots), article_key, 1 FROM articles WHERE article_key IN ('k3','k4','k5');",
+        )
+        .expect("in the profile");
         evaluate_and_record(&conn, "P", ME, t(NOW)).expect("evaluate");
         assert_eq!(value_of(&conn, "enduring_articles"), 5);
         assert!(has(&conn, "enduring_articles", 5));

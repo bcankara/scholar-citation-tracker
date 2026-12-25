@@ -36,7 +36,58 @@
     return new Date(y, m - 1, day, h, mi).toLocaleString(loc, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   };
 
+  // Own footer (no browser header/footer): custom text left, "Page n/total" right.
+  function pageFooter() {
+    const q = (x) => JSON.stringify(x);
+    const st = document.createElement("style");
+    st.textContent = `@page { @bottom-left { content: ${q(t("doc.footer"))}; font: 8pt "Segoe UI", sans-serif; color: #7a7a7a; }
+      @bottom-right { content: ${q(t("doc.page") + " ")} counter(page) "/" counter(pages); font: 8pt "Segoe UI", sans-serif; color: #7a7a7a; } }`;
+    document.head.appendChild(st);
+  }
+
+  /** The citation file: per cited article its own reference and the numbered list of citing references. */
+  async function citationFile() {
+    const CF = window.CitationFile, file = d.file;
+    const f = file.filter, rows = file.rows;
+    const range = f.year_from == null && f.year_to == null ? t("cf.all_years") : f.year_from === f.year_to ? String(f.year_from) : `${f.year_from ?? "…"}–${f.year_to ?? "…"}`;
+    const doiText = (doi) => (doi ? "https://doi.org/" + doi : "");
+    const own = (a) => [a.year, a.venue, doiText(a.doi)].filter(Boolean).map((x) => esc(x)).join("; ");
+    const reference = (r) => {
+      const w = r.work;
+      return [w.authors.join(", "), CF.yearOf(r), w.title, CF.venueText(w), doiText(w.doi) || t("cf.no_doi")].filter(Boolean).map((x) => esc(x)).join("; ");
+    };
+    // only what was entered: a document for a committee does not say "not entered"
+    const small = (r) => {
+      const parts = [r.idx ? t("cf.pdf_index") + ": " + CF.idxName(r.idx) : "", r.is_coauthor ? t("cf.coauthor") : ""].filter(Boolean);
+      return parts.length ? `<div class="cf-small">${esc(parts.join(" · "))}</div>` : "";
+    };
+    const groups = new Map();
+    for (const r of rows.filter((x) => x.include_state === "in")) {
+      if (!groups.has(r.article.key)) groups.set(r.article.key, { article: r.article, rows: [] });
+      groups.get(r.article.key).rows.push(r);
+    }
+    const lists = [...groups.values()].map((g) => `<section class="cf-art">
+      <h2>${esc(g.article.title)}</h2><p class="cf-own">${own(g.article)}</p>
+      <ol>${g.rows.map((r) => `<li value="${r.n}"><span class="cf-num">${r.n}.</span><div>${reference(r)}
+        ${small(r)}</div></li>`).join("")}</ol></section>`).join("");
+    const out = rows.filter((x) => x.include_state !== "in");
+    const left = out.length ? `<section class="cf-left"><h2>${esc(t("cf.pdf_left"))}</h2>
+      <table><thead><tr><th>${esc(t("cf.pdf_own"))}</th><th>${esc(t("cf.col_ref"))}</th><th>${esc(t("cf.pdf_reason"))}</th></tr></thead>
+      <tbody>${out.map((r) => `<tr><td>${esc(r.article.title)}</td><td>${reference(r)}</td><td>${esc(CF.reasonText(r))}</td></tr>`).join("")}</tbody></table></section>` : "";
+    const head = `<header class="cf-doc"><h1>${esc(t("cf.title"))}</h1><dl>
+      <dt>${esc(t("cf.pdf_name"))}</dt><dd>${esc(d.profile_name || "—")}</dd>
+      <dt>ORCID</dt><dd>${esc(d.orcid || "—")}</dd>
+      <dt>${esc(t("cf.pdf_range"))}</dt><dd>${esc(range)}</dd>
+      <dt>${esc(t("cf.pdf_generated"))}</dt><dd>${esc(fmtGenerated(d.generated))}</dd></dl></header>`;
+    pageFooter();
+    document.getElementById("doc").innerHTML = head + (lists || `<p>${esc(t("cf.pdf_none"))}</p>`) + left + `<p class="cf-source">${esc(t("cf.pdf_source"))}</p>`;
+    document.title = `${t("cf.title")} ${range}`;
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    await invoke("report_ready");
+  }
+
   // ------------------------------------------------------------ sections
+  if (d.kind === "citation_file") { await citationFile(); return; }
   const s = d.summary;
   const range = `${fmtDayLong(d.from)} – ${fmtDayLong(d.to)}`;
 
@@ -117,18 +168,25 @@
         const gran = Charts.util.autoGran(rng.from, rng.to ?? now);
         parts.push(`<h2>${esc(t("an.q_period"))}</h2>` + add(230, t("main.g_" + gran), () => Charts.build.period(A, Charts.ctx({ print: true, range: rng, gran, oaLatest: tr.oa_latest })), t("an.src_citing") + ". " + (tr.oa_latest ? t("ris.lag", { date: fmtDayLong(tr.oa_latest) }) + " " + t("an.lag_tail_note", { date: fmtDayLong(tr.oa_latest) }) : t("ris.lag_none"))));
       } else if (id === "article") {
-        let c = t("an.cap_stacked");
+        let c = t("doc.cap_stacked");
         if (A.stacked.year_only > 0) c += " " + t("an.cap_stacked_year", { n: nf.format(A.stacked.year_only) });
         parts.push(`<h2>${esc(t("an.q_stacked"))}</h2>` + add(280, t("doc.ch_article"), () => Charts.build.stacked(A, Charts.ctx({ print: true, range: rng })), c));
       } else if (id === "index") {
         parts.push(`<h2>${esc(t("an.q_indices"))}</h2>` + add(230, t("doc.ch_index"), () => Charts.build.indices(A, Charts.ctx({ print: true, range: rng })), t("an.cap_index")));
       } else if (id === "calendar") {
-        const years = A.calendar.years.filter((y) => y >= new Date(rng.from).getFullYear() && y <= new Date(rng.to ?? now).getFullYear());
+        // the same data as the heat map on the screen: Scholar's increases plus the day-dated citing works
+        const cal = await invoke("get_calendar_days", { from: d.from, to: d.to, source: "all", article: "" });
+        const days = cal.days.map((x) => [x.date, Math.max(x.scholar_up, x.openalex)]).filter((x) => x[1] > 0);
+        const years = [...new Set(days.map((x) => Number(x[0].slice(0, 4))))].sort((a, b) => a - b);
         const shown = years.slice(-3);
-        const c = t("an.cap_cal", { n: nf.format(A.calendar.days.filter(([day]) => shown.some((y) => day.startsWith(String(y)))).length) })
-          + (A.calendar.month_only + A.calendar.year_only > 0 ? " " + t("an.cap_cal_undated", { n: nf.format(A.calendar.month_only + A.calendar.year_only) }) : "");
+        const drawn = days.filter((x) => shown.includes(Number(x[0].slice(0, 4))));
+        const c = [t("doc.cap_cal", { n: nf.format(drawn.length) })];
+        if (years.length > shown.length) c.push(t("doc.cap_cal_years", { n: shown.length }));
+        if (tr.oa_latest && tr.oa_latest < d.to && shown.includes(Number(d.to.slice(0, 4)))) c.push(t("doc.cap_cal_tail", { date: fmtDayLong(tr.oa_latest) }));
+        const undated = cal.month_only + cal.year_only;
+        if (undated > 0) c.push(t("doc.cap_cal_undated", { n: nf.format(undated) }));
         parts.push(`<h2>${esc(t("an.q_calendar"))}</h2>` + (shown.length
-          ? shown.map((y, i) => add(190, String(y), () => Charts.build.calendar(A, Charts.ctx({ print: true, range: rng, year: y, oaLatest: tr.oa_latest })), i === shown.length - 1 ? c : "")).join("")
+          ? shown.map((y, i) => add(190, String(y), () => Charts.build.calendar(A, Charts.ctx({ print: true, range: rng, year: y, days: drawn, oaLatest: tr.oa_latest })), i === shown.length - 1 ? c.join(" ") : "")).join("")
           : none));
       } else if (id === "dist") {
         const lang = window.I18N.lang;
@@ -181,7 +239,8 @@
     if (cc.ojp) {
       const o = cc.ojp;
       let h = `<h2>${esc(t("doc.ci_ojp"))}</h2>${exclNote}`;
-      if (!o.ranked) h += none;
+      // works without any OJP are not the same as no works at all
+      if (!o.ranked) h += o.n ? `<div class="chart-empty">${esc(t("doc.ci_ojp_unranked", { n: nf.format(o.n) }))}</div>` : none;
       else {
         const rows = o.venues.map((x) => `<tr><td>${esc(x.name)}</td><td class="ojpc">${CI.ojp.badge(x) || "—"}</td><td class="num"><b>${nf.format(x.n)}</b></td></tr>`).join("");
         h += `<p>${CI.ojp.answer(o)}</p>` + cbox(220, t("ci.t_ojp_hist"), () => CI.ojpHist(o.hist, Charts.ctx({ print: true })))
@@ -248,17 +307,13 @@
     ${d.include_citing || (d.citers && d.citers.ojp) ? `<p>${esc(t("doc.method_ojp", window.CitersLib.ojp.vars()))}</p>` : ""}
   </section>`;
 
-  // Own footer (no browser header/footer): custom text left, "Page n/total" right.
-  const q = (x) => JSON.stringify(x);
-  const st = document.createElement("style");
-  st.textContent = `@page { @bottom-left { content: ${q(t("doc.footer"))}; font: 8pt "Segoe UI", sans-serif; color: #7a7a7a; }
-    @bottom-right { content: ${q(t("doc.page") + " ")} counter(page) "/" counter(pages); font: 8pt "Segoe UI", sans-serif; color: #7a7a7a; } }`;
-  document.head.appendChild(st);
+  pageFooter();
   document.getElementById("doc").innerHTML = cover + summary + articles + charts + citSections + citing + method;
   for (const job of chartJobs) {
     const el = document.getElementById(job.id);
     const built = job.build();
     if (built) {
+      if (built.height) el.style.height = built.height + "px";
       const chart = Charts.mount(el, built, { renderer: "svg", width: CHART_W, height: parseInt(el.style.height, 10) });
       try { chart.getZr().refreshImmediately(); } catch { /* painted on the next frame instead */ }
     } else {

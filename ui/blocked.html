@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scholar Citation Tracker</title>
+  <script src="theme-init.js"></script>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="update.css">
+</head>
+<body class="upd-body">
+  <main class="upd blk" aria-labelledby="blkTitle">
+    <div class="blk-main">
+      <div class="upd-head">
+        <img class="upd-logo" src="update-icon.png" alt="" width="36" height="36">
+        <h1 id="blkTitle" class="blk-title" data-i18n="blk.title"></h1>
+      </div>
+      <div id="blkAdvice">
+      <p class="blk-text" data-i18n="blk.body"></p>
+      <div>
+        <h2 class="blk-h" data-i18n="blk.todo_h"></h2>
+        <ul class="blk-list"><li data-i18n="blk.todo_1"></li><li data-i18n="blk.todo_2"></li><li data-i18n="blk.todo_3"></li></ul>
+      </div>
+      <p id="blkHasData" class="caption secondary" data-i18n="blk.has_data" hidden></p>
+      </div>
+      <details id="blkDetails" class="blk-details" hidden><summary class="caption secondary" data-i18n="blk.detail"></summary><div id="blkDetail" class="caption secondary"></div></details>
+    </div>
+    <div id="blkState" class="blk-state caption" role="status" hidden></div>
+    <div class="upd-actions">
+      <button id="blkClose" type="button" class="btn"><span data-i18n="blk.close"></span></button>
+      <button id="blkRetry" type="button" class="btn btn-primary"><span data-i18n="blk.retry"></span></button>
+      <button id="blkOk" type="button" class="btn btn-primary" hidden><span data-i18n="blk.ok"></span></button>
+    </div>
+  </main>
+  <script src="i18n.js"></script>
+  <script src="blocked.js"></script>
+</body>
+</html>

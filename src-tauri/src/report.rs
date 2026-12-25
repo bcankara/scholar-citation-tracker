@@ -95,6 +95,8 @@ pub struct ReportCiting {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReportData {
+    /// "report" (the report window also prints the citation file, `kind: "citation_file"`).
+    pub kind: &'static str,
     pub lang: String,
     pub profile_name: String,
     pub orcid: String,
@@ -278,6 +280,7 @@ pub fn build(
         Some(crate::insights::build_analysis(conn, chrono::Utc::now(), chrono::Local::now().date_naive(), Some((from, to)))?)
     };
     Ok(ReportData {
+        kind: "report",
         lang: opts.lang.clone(),
         profile_name: end_snap.name.clone(),
         orcid: orcid.to_string(),

@@ -25,6 +25,11 @@
     if (el._yhDispose) el._yhDispose();
     const { t, loc } = spec;
     const rows = spec.rows;
+    /** What a day holds, each source on its own line: Scholar increases, OpenAlex works. */
+    const linesOf = (d) => {
+      const [up, oa] = spec.parts?.get(d) || [0, 0];
+      return [up ? t("cal.sum_scholar", { up: "+" + spec.nf.format(up), down: "" }) : "", oa ? t("cal.sum_oa", { n: spec.nf.format(oa) }) : ""].filter(Boolean);
+    };
     if (!rows.length) { el.innerHTML = `<div class="chart-empty yh-empty">${esc(spec.emptyText)}</div>`; return; }
     let max = 0;
     for (const r of rows) for (let ms = r.start; ms <= r.end; ms += DAY) max = Math.max(max, spec.days.get(iso(ms)) || 0);
@@ -59,7 +64,7 @@
         const sel = spec.selected === d ? " sel" : "";
         const pos = `style="grid-column:${col};grid-row:${row}"`;
         cells += n > 0
-          ? `<button type="button" class="yh-c l${level(n)}${tail}${sel}" ${pos} data-d="${d}" data-n="${n}" aria-label="${esc(t("cal.heat_aria", { date: d, n }))}"></button>`
+          ? `<button type="button" class="yh-c l${level(n)}${tail}${sel}" ${pos} data-d="${d}" data-n="${n}" aria-label="${esc(d + ": " + linesOf(d).join(", "))}"></button>`
           : `<i class="yh-c${tail}" ${pos} data-d="${d}" data-n="0"></i>`;
       }
       html += `<div class="yh-row"><div class="yh-gut"><b>${esc(r.label)}</b><span>${esc(r.sub)}</span></div><div class="yh-right"><div class="yh-grid">${cells}</div>${r.caption ? `<div class="yh-rowcap">${esc(r.caption)}</div>` : ""}</div></div>`;
@@ -85,7 +90,7 @@
     const over = (e) => {
       const c = e.target.closest("[data-d]");
       if (!c || !c.classList.contains("yh-c")) { tip.hidden = true; return; }
-      tip.innerHTML = `<div class="tt-h">${esc(longDate(c.dataset.d))}</div><div>${esc(t("an.cal_works"))}: <b>${esc(new Intl.NumberFormat(loc).format(Number(c.dataset.n)))}</b></div>${c.classList.contains("tail") ? `<div class="tt-s">${esc(t("an.tail_tip"))}</div>` : ""}`;
+      tip.innerHTML = `<div class="tt-h">${esc(longDate(c.dataset.d))}</div>${linesOf(c.dataset.d).map((x) => `<div>${esc(x)}</div>`).join("")}${c.classList.contains("tail") ? `<div class="tt-s">${esc(t("an.tail_tip"))}</div>` : ""}`;
       tip.hidden = false;
       const b = el.getBoundingClientRect();
       let x = e.clientX - b.left + 12, y = e.clientY - b.top + 14;

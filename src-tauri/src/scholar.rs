@@ -411,6 +411,10 @@ pub fn classify_response(status: u16, final_url: &str, body: &str) -> Result<(),
     if final_url.contains("sorry") {
         return Err(FetchError::Blocked(Detail::keyed("err.d.redirect", final_url)));
     }
+    // a real profile page is never a block page, whatever words its article titles contain
+    if status == 200 && (body.contains("gsc_rsb_st") || body.contains("gsc_prf_in")) {
+        return Ok(());
+    }
     let lower = body.to_lowercase();
     for marker in ["gs_captcha", "unusual traffic", "/sorry/"] {
         if lower.contains(marker) {
@@ -505,6 +509,11 @@ pub fn validate_article_list(data: &ProfileData, previous: Option<(i64, usize)>)
 
 /// Fetches the complete profile (all article pages) with one cookie-enabled client.
 pub async fn fetch_profile(profile_id: &str) -> Result<ProfileData, FetchError> {
+    // UI testing of the block window: refused without any request (not in release builds).
+    #[cfg(debug_assertions)]
+    if std::env::var("SCT_FAKE_BLOCK").is_ok_and(|v| v == "1") {
+        return Err(FetchError::Blocked(Detail::raw("HTTP 429".to_string())));
+    }
     let client = build_client()?;
     let mut data: Option<ProfileData> = None;
     for page in 0..MAX_PAGES {

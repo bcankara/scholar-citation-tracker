@@ -502,7 +502,7 @@
       const den = v.cov_publisher.n - v.cov_publisher.missing;
       const plain = (v) => (isTr() ? `%${v}` : `${v}%`);
       if (pubs.length === 2 && den > 0) parts.push(I.t("ci.a_venues_pub", { names: esc(pubs.map((x) => x.name).join(` ${I.t("ci.and")} `)), p: esc(plain(pct(pubs[0].n + pubs[1].n, den))) }));
-      else if (pubs.length === 1 && den > 0) parts.push(I.t("ci.a_venues_pub", { names: esc(pubs[0].name), p: esc(plain(pct(pubs[0].n, den))) }));
+      else if (pubs.length === 1 && den > 0) parts.push(I.t("ci.a_venues_pub1", { names: esc(pubs[0].name), p: esc(plain(pct(pubs[0].n, den))) }));
       return parts.join("; ") + (parts.length ? "." : "");
     },
     fields(f) {

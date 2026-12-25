@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
 use crate::settings::Settings;
-use crate::{db, i18n, scholar};
+use crate::{block_notice, db, i18n, scholar};
 
 /// Total attempts per cycle: the first one plus three retries.
 pub const MAX_ATTEMPTS: u32 = 4;
@@ -25,6 +25,11 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A logged cycle this far ahead of the clock is still taken as it is.
+pub const CLOCK_SLACK_MINUTES: i64 = 5;
+/// Shortest wait when the last logged cycle lies in the future (the clock was wrong).
+const CLOCK_JUMP_WAIT_MINUTES: i64 = 15;
+
 /// Pure scheduling rule. The next cycle is `last_cycle + interval`; with no
 /// history, or when that moment has already passed, it runs after `delay`.
 pub fn compute_next_run(
@@ -35,6 +40,10 @@ pub fn compute_next_run(
 ) -> DateTime<Utc> {
     let interval = ChronoDuration::hours(i64::from(interval_hours.clamp(1, 24)));
     match last_cycle {
+        // no usable history; the wait keeps restarts from fetching again and again
+        Some(last) if last > now + ChronoDuration::minutes(CLOCK_SLACK_MINUTES) => {
+            now + delay.max(ChronoDuration::minutes(CLOCK_JUMP_WAIT_MINUTES))
+        }
         Some(last) => {
             let next = last + interval;
             if next <= now {
@@ -148,6 +157,8 @@ pub struct StatusInfo {
     pub max_attempts: u32,
     pub retry_at: Option<String>,
     pub last_error: Option<String>,
+    /// null | "blocked" | "network" | "parse"; set and cleared together with `last_error`.
+    pub last_error_kind: Option<String>,
     pub next_run: Option<String>,
 }
 
@@ -159,6 +170,7 @@ impl Default for StatusInfo {
             max_attempts: MAX_ATTEMPTS,
             retry_at: None,
             last_error: None,
+            last_error_kind: None,
             next_run: None,
         }
     }
@@ -170,6 +182,8 @@ pub struct Shared {
     manual: AtomicBool,
     reschedule: AtomicBool,
     wake: Notify,
+    /// Message of the last attempt Google refused (for the block window).
+    block_detail: Mutex<String>,
     settings: Arc<Mutex<Settings>>,
 }
 
@@ -180,12 +194,17 @@ impl Shared {
             manual: AtomicBool::new(false),
             reschedule: AtomicBool::new(false),
             wake: Notify::new(),
+            block_detail: Mutex::new(String::new()),
             settings,
         })
     }
 
     pub fn status(&self) -> StatusInfo {
         lock(&self.status).clone()
+    }
+
+    pub fn block_detail(&self) -> String {
+        lock(&self.block_detail).clone()
     }
 
     /// Requests an immediate cycle. Returns false while an attempt is in progress.
@@ -368,15 +387,16 @@ async fn attempt(app: &AppHandle, sh: &Shared) -> Result<String, (&'static str, 
     Ok(msg)
 }
 
-/// Waits until `deadline` using short wall-clock checks. A manual trigger ends the wait early.
-async fn wait_until(sh: &Shared, deadline: DateTime<Utc>) {
+/// Waits until `deadline` using short wall-clock checks. A manual trigger ends the wait early
+/// and is reported (`true`).
+async fn wait_until(sh: &Shared, deadline: DateTime<Utc>) -> bool {
     loop {
         if sh.manual.swap(false, Ordering::SeqCst) {
-            return;
+            return true;
         }
         let remaining = deadline - Utc::now();
         if remaining <= ChronoDuration::zero() {
-            return;
+            return false;
         }
         let step = remaining
             .to_std()
@@ -389,11 +409,53 @@ async fn wait_until(sh: &Shared, deadline: DateTime<Utc>) {
     }
 }
 
-async fn run_cycle(app: &AppHandle, sh: &Shared) {
+/// Whether any profile snapshot is stored.
+async fn has_snapshot(path: PathBuf) -> bool {
+    blocking(move || db::open(&path).and_then(|c| db::latest_snapshot(&c)).map(|s| s.is_some()).unwrap_or(true))
+        .await
+        .unwrap_or(true)
+}
+
+/// Opens the block window when `block_notice::should_show` says so.
+async fn notice_block(app: &AppHandle, sh: &Shared, mut situation: block_notice::Situation) -> bool {
+    let path = sh.db_path();
+    let now = Utc::now();
+    situation.notify_enabled = sh.settings().notify;
+    let shown = blocking(move || -> anyhow::Result<bool> {
+        let conn = db::open(&path)?;
+        situation.last_shown = db::get_state(&conn, block_notice::STATE_SHOWN)?.and_then(|s| db::parse_ts(&s));
+        let show = block_notice::should_show(now, &situation);
+        if show {
+            db::set_state(&conn, block_notice::STATE_SHOWN, &db::ts(now))?;
+        }
+        Ok(show)
+    })
+    .await;
+    match shown {
+        Some(Ok(true)) => {
+            let app = app.clone();
+            let _ = blocking(move || block_notice::open_window(&app)).await;
+            true
+        }
+        Some(Err(e)) => {
+            eprintln!("block notice failed: {e:#}");
+            false
+        }
+        _ => false,
+    }
+}
+
+/// `manual`: the user asked for this cycle.
+async fn run_cycle(app: &AppHandle, sh: &Shared, manual: bool) {
     let started = Utc::now();
     let cycle_ts = db::ts(started);
     let mut last_error: Option<String> = None;
+    let mut last_kind: Option<&'static str> = None;
     let mut succeeded = false;
+    let mut situation = block_notice::Situation {
+        user_asked: manual || !has_snapshot(sh.db_path()).await,
+        ..block_notice::Situation::default()
+    };
 
     for attempt_no in 1..=MAX_ATTEMPTS {
         sh.update(app, |s| {
@@ -411,7 +473,12 @@ async fn run_cycle(app: &AppHandle, sh: &Shared) {
             }
             Err((status, msg)) => {
                 log_attempt(path, cycle_ts.clone(), attempt_no, status, msg.clone()).await;
+                situation.blocked = status == "blocked";
+                if situation.blocked {
+                    *lock(&sh.block_detail) = msg.clone();
+                }
                 last_error = Some(msg);
+                last_kind = Some(status);
             }
         }
         if attempt_no < MAX_ATTEMPTS {
@@ -421,8 +488,17 @@ async fn run_cycle(app: &AppHandle, sh: &Shared) {
                 s.state = "waiting_retry".into();
                 s.retry_at = Some(db::ts(retry_at));
                 s.last_error = err;
+                s.last_error_kind = last_kind.map(str::to_string);
             });
-            wait_until(sh, retry_at).await;
+            // the user's own check: tell at once, not after all the retries
+            if situation.user_asked && notice_block(app, sh, situation).await {
+                situation.shown_this_cycle = true;
+            }
+            if wait_until(sh, retry_at).await {
+                situation.user_asked = true;
+                // asked again: a window closed meanwhile may open again
+                situation.shown_this_cycle = false;
+            }
         }
     }
 
@@ -439,8 +515,13 @@ async fn run_cycle(app: &AppHandle, sh: &Shared) {
         s.state = "idle".into();
         s.retry_at = None;
         s.next_run = Some(db::ts(next));
+        s.last_error_kind = if succeeded { None } else { last_kind.map(str::to_string) };
         s.last_error = if succeeded { None } else { last_error };
     });
+    if !succeeded {
+        situation.cycle_failed = true;
+        notice_block(app, sh, situation).await;
+    }
 }
 
 fn set_no_profile(sh: &Shared, app: &AppHandle) {
@@ -450,6 +531,7 @@ fn set_no_profile(sh: &Shared, app: &AppHandle) {
         s.retry_at = None;
         s.next_run = None;
         s.last_error = None;
+        s.last_error_kind = None;
     });
 }
 
@@ -505,7 +587,7 @@ pub async fn run(app: AppHandle, sh: Arc<Shared>) {
 
         let manual = sh.manual.swap(false, Ordering::SeqCst);
         if manual || Utc::now() >= next {
-            run_cycle(&app, &sh).await;
+            run_cycle(&app, &sh, manual).await;
             next = sh
                 .status()
                 .next_run

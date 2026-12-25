@@ -12,6 +12,42 @@ use rust_xlsxwriter::{Color, ExcelDateTime, Format, FormatAlign, FormatBorder, W
 use crate::{citers, db, i18n};
 
 const HEADER_FILL: u32 = 0x00D9E6F5;
+/// Rows a sheet can hold below its header row.
+const EXCEL_DATA_ROWS: usize = 1_048_575;
+
+/// One line of the article history sheet.
+pub(crate) struct HistoryRow {
+    pub(crate) at: String,
+    key: String,
+    title: String,
+    citations: i64,
+}
+
+/// Per article: its first and last point and every snapshot at which its count changed, oldest
+/// first. At most `max` rows: the newest ones are kept, leaving room for the note that says so.
+/// Returns the rows and how many were left out.
+pub(crate) fn history_rows(conn: &Connection, max: usize) -> Result<(Vec<HistoryRow>, usize)> {
+    let mut st = conn.prepare(
+        "SELECT fetched_at, article_key, title, citations FROM (
+           SELECT s.fetched_at, s.id AS sid, c.article_key, a.title, c.citations,
+                  LAG(c.citations) OVER w AS before, LEAD(c.citations) OVER w AS after
+           FROM article_citations c
+           JOIN snapshots s ON s.id=c.snapshot_id
+           JOIN articles a ON a.article_key=c.article_key
+           WINDOW w AS (PARTITION BY c.article_key ORDER BY s.fetched_at, s.id))
+         WHERE before IS NULL OR after IS NULL OR before<>citations
+         ORDER BY fetched_at, sid, title",
+    )?;
+    let mut rows = st
+        .query_map([], |r| Ok(HistoryRow { at: r.get(0)?, key: r.get(1)?, title: r.get(2)?, citations: r.get(3)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut left_out = 0;
+    if rows.len() > max {
+        left_out = rows.len() - max.saturating_sub(1);
+        rows.drain(..left_out);
+    }
+    Ok((rows, left_out))
+}
 
 fn header_format() -> Format {
     Format::new()
@@ -185,25 +221,20 @@ pub fn write_xlsx(conn: &Connection, path: &Path, lang: &str, orcid: &str) -> Re
         let ws = wb.add_worksheet();
         ws.set_name(tr("xl.sheet.history"))?;
         let headers: Vec<&str> = (0..4).map(|i| tr(&format!("csv.a.{i}"))).collect();
-        let mut st = conn.prepare(
-            "SELECT s.fetched_at, c.article_key, a.title, c.citations
-             FROM article_citations c
-             JOIN snapshots s ON s.id=c.snapshot_id
-             JOIN articles a ON a.article_key=c.article_key
-             ORDER BY s.fetched_at, s.id, a.title",
-        )?;
-        let mut rows = st.query([])?;
+        let (rows, left_out) = history_rows(conn, EXCEL_DATA_ROWS)?;
         let mut n = 0u32;
-        while let Some(r) = rows.next()? {
+        for row in &rows {
             n += 1;
-            let at: String = r.get(0)?;
-            match local_excel(&at) {
+            match local_excel(&row.at) {
                 Some(d) => ws.write_datetime_with_format(n, 0, &d, &dt_fmt)?,
-                None => ws.write_string(n, 0, &at)?,
+                None => ws.write_string(n, 0, &row.at)?,
             };
-            ws.write_string(n, 1, r.get::<_, String>(1)?)?;
-            ws.write_string(n, 2, r.get::<_, String>(2)?)?;
-            ws.write_number(n, 3, r.get::<_, i64>(3)? as f64)?;
+            ws.write_string(n, 1, &row.key)?;
+            ws.write_string(n, 2, &row.title)?;
+            ws.write_number(n, 3, row.citations as f64)?;
+        }
+        if left_out > 0 {
+            ws.write_string(n + 1, 0, i18n::trf(lang, "xl.history_cut", &[&left_out.to_string()]))?;
         }
         write_headers(ws, &headers, &[18.0, 16.0, 70.0, 10.0], n)?;
     }

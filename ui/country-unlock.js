@@ -164,7 +164,6 @@
       kickerKey: "cu.kicker",
       skipKey: "cu.skip",
       barAlways: false,
-      card: "#countriesCard",
       stageHtml: (c) => flagHtml(c.code, "flag-lg"),
       flightHtml: (c) => `${flagHtml(c.code, "flag-fill")}<span class="c-flying-pill">+${c.count || 1}</span>`,
       text: (c) => {
@@ -189,7 +188,6 @@
         kickerKey: "ms.kicker",
         skipKey: "ms.skip",
         barAlways: true,
-        card: "#milestonesCard",
         stageHtml: (x) => `<span class="ms-stage-badge">${m.badgeHtml(x, 96)}</span>`,
         flightHtml: (x) => `<span class="ms-stage-badge ms-fly">${m.badgeHtml(x, 44)}</span>`,
         text: (x) => ({ name: m.getName(x), delta: m.getTierText(x), sub: m.getDateLine(x) }),
@@ -262,9 +260,10 @@
       stage.hidden = false;
     }
 
-    async function skipAll() {
+    /** Ends the run: everything still waiting is put in its place at once. */
+    function skipAll() {
       if (!active) return;
-      const id = ++runId;
+      runId++;
       const ops = current;
       paused = false;
       if (pauseResolver) { pauseResolver(); pauseResolver = null; }
@@ -273,25 +272,14 @@
 
       const remaining = queue.slice(currentIdx);
       queue = [];
-      if (!remaining.length) {
-        active = false;
-        ops.finish();
-        return;
-      }
-
-      ops.markSeen(remaining);
-
-      for (let i = 0; i < remaining.length; i++) {
-        if (runId !== id) return;
-        ops.reveal(remaining[i]);
+      active = false;
+      if (remaining.length) {
+        ops.markSeen(remaining);
+        remaining.forEach((x) => ops.reveal(x));
         playLandTick(opts.soundEnabled());
-        await sleep(80, id);
       }
-      if (runId === id) {
-        active = false;
-        ops.finish();
-        if (ops.doneToast) opts.toast(ops.doneToast(remaining.length));
-      }
+      ops.finish();
+      if (remaining.length > 1 && ops.doneToast) opts.toast(ops.doneToast(remaining.length));
     }
 
     function wireOnce() {
@@ -306,6 +294,12 @@
         }
       });
       $("#cuSkip").addEventListener("click", skipAll);
+      // Escape ends the arrivals too; an open dialog takes the key first (it stops the event before this listener)
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || !active) return;
+        e.preventDefault();
+        skipAll();
+      });
     }
 
     async function play(items, isCascade, ops) {
@@ -352,22 +346,15 @@
 
         ops.prepare(c);
 
-        const card = $(ops.card);
-        if (card) {
-          const rect = card.getBoundingClientRect();
-          if (rect.bottom > window.innerHeight || rect.top < 0) {
-            card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-            if (!(await sleep(160, id))) return;
-          }
-        }
-
         const startEl = $("#cuFlagWrap");
         const endEl = ops.target(c);
         const startRect = startEl ? startEl.getBoundingClientRect() : null;
         const endRect = endEl ? endEl.getBoundingClientRect() : null;
 
         hideStage();
-        if (startRect && endRect && endRect.width > 0) {
+        // the page is never scrolled for this: a target outside the window just appears in its place
+        const inView = !!endRect && endRect.width > 0 && endRect.bottom > 0 && endRect.top < window.innerHeight;
+        if (startRect && inView) {
           const flightMs = !isCascade ? 460 : (total > 20 ? 230 : i >= 8 ? 300 : 420);
           await flyToTarget(ops.flightHtml(c), startRect, endRect, flightMs);
           if (runId !== id) return;

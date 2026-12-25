@@ -393,6 +393,18 @@
     };
   }
 
+  /** Lines a plain legend needs for these names in a chart of this width (the PDF has no paging legend). */
+  function legendLines(names, width, font) {
+    const g = document.createElement("canvas").getContext("2d");
+    g.font = "12px " + font;
+    let lines = 1, x = 0;
+    for (const name of names) {
+      const w = 12 + 5 + g.measureText(name).width; // icon, space, text
+      if (x > 0 && x + 14 + w > width - 20) { lines++; x = w; } else x += (x > 0 ? 14 : 0) + w;
+    }
+    return lines;
+  }
+
   /** "Which articles do my citations come from?" Citing works per month, stacked by cited article. */
   function stacked(data, c) {
     const s = data && data.stacked;
@@ -407,9 +419,19 @@
     const months = idx.map((i) => s.months[i]);
     const wide = months.length > 18;
     const rows = s.series.map((x, i) => ({ name: shortText(x.title, 46), full: x.title, data: idx.map((j) => x.counts[j]), color: tk.cat[i] }));
+    // ECharts joins series that share a name: two titles that start alike get a number
+    const seen = new Map();
+    for (const r of rows) {
+      const n = (seen.get(r.name) || 0) + 1;
+      seen.set(r.name, n);
+      if (n > 1) r.name += ` (${n})`;
+    }
     if (s.other && s.other.length) rows.push({ name: t("an.other_articles", { n: s.other_articles }), full: t("an.other_articles", { n: s.other_articles }), data: idx.map((j) => s.other[j]), color: tk.cat[5] });
     const zoom = !c.print && !c.mini && months.length > 36;
-    const option = Object.assign(base(c, { grid: { left: 4, right: 12, top: 12, bottom: zoom ? 80 : 40 } }), {
+    // in print the legend wraps onto several lines: give it that room below the month labels and grow the chart
+    const lines = c.print ? legendLines(rows.map((r) => r.name), c.width || 670, tk.font) : 0;
+    const legendRoom = lines * 24;
+    const option = Object.assign(base(c, { grid: { left: 4, right: 12, top: 12, bottom: c.print ? legendRoom + 10 : zoom ? 80 : 40 } }), {
       legend: { type: c.print ? "plain" : "scroll", bottom: zoom ? 38 : 0, left: 0, icon: "roundRect", itemWidth: 12, itemHeight: 8, itemGap: 14, textStyle: { color: tk.text2, fontSize: 12, fontFamily: tk.font }, inactiveColor: tk.text3, pageIconColor: tk.text2, pageTextStyle: { color: tk.text2 } },
       xAxis: { type: "category", data: months.map((m) => monthShort(c, m, wide || new Date(keyMs(m)).getUTCMonth() === 0)), axisTick: { show: false }, axisLine: { lineStyle: { color: tk.grid } }, axisLabel: Object.assign({ hideOverlap: true }, axisText(c)) },
       yAxis: valueAxis(c),
@@ -433,7 +455,7 @@
       return html + `<div style="margin-top:6px;padding-top:4px;border-top:1px solid ${tk.stroke};display:flex;justify-content:space-between"><span style="color:${tk.text2}">${esc(t("an.total"))}</span><b>${nf.format(total)}</b></div>`
         + `<div style="margin-top:2px;color:${tk.text3};font-size:11px">${esc(t("an.src_citing"))}</div>`;
     };
-    return { option, meta: { rows: rows.length, months: months.length } };
+    return { option, height: c.print ? 230 + legendRoom : undefined, meta: { rows: rows.length, months: months.length, legendLines: lines } };
   }
 
   /** "Which articles rose fastest?" Horizontal bars of the gain, click opens the article. */
@@ -526,7 +548,8 @@
       const yEnd = Math.min(Date.UTC(year, 11, 31), keyMs(ymd(c.now)));
       for (let ms = Math.max(tailMs, Date.UTC(year, 0, 1)); ms <= yEnd; ms += DAY) {
         const d = ymd(ms);
-        if (inRange(d)) tail.push({ value: [d, 0], itemStyle: { color: hatch(c), borderColor: tk.surface, borderWidth: 3 } });
+        // a day that has a count of its own (a Scholar increase in the report) keeps its colour
+        if (inRange(d) && !(days.get(d) > 0)) tail.push({ value: [d, 0], itemStyle: { color: hatch(c), borderColor: tk.surface, borderWidth: 3 } });
       }
     }
     const ramp = [0.22, 0.4, 0.6, 0.82, 1].map((a) => alpha(tk.accent, a));

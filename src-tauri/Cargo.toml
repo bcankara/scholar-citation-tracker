@@ -1,6 +1,6 @@
 [package]
 name = "scholar-citation-tracker"
-version = "2.2.0"
+version = "2.3.0"
 description = "Google Scholar citation tracker (Windows and macOS desktop app)"
 license = "MIT"
 edition = "2021"

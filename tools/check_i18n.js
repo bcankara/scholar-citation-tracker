@@ -14,8 +14,18 @@ const fail = (m) => { bad++; console.error("FAIL " + m); };
 for (const k of Object.keys(dict.tr)) if (!(k in dict.en)) fail(`key only in tr: ${k}`);
 for (const k of Object.keys(dict.en)) if (!(k in dict.tr)) fail(`key only in en: ${k}`);
 
+// the English "count is 1" wording: the key exists, and every {placeholder} of a rule is one of the base text's
+for (const [k, rules] of Object.entries(window.I18N.enOne)) {
+  if (!(k in dict.en)) { fail(`EN_ONE key without a string: ${k}`); continue; }
+  const names = new Set([...dict.en[k].matchAll(/\{(\w+)\}/g)].map((m) => m[1]));
+  for (const [param, text] of rules) {
+    if (!names.has(param)) fail(`EN_ONE ${k}: no {${param}} in the base text`);
+    for (const m of text.matchAll(/\{(\w+)\}/g)) if (!names.has(m[1])) fail(`EN_ONE ${k}: unknown {${m[1]}}`);
+  }
+}
+
 const used = new Set();
-for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "country-unlock.js", "milestones.js", "update.js", "index.html", "update.html"]) {
+for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "country-unlock.js", "milestones.js", "update.js", "blocked.js", "citation-file.js", "index.html", "update.html", "blocked.html"]) {
   const text = fs.readFileSync(path.join(ui, f), "utf8");
   for (const m of text.matchAll(/\bt\(\s*["'`]([a-z0-9_.]+)["'`]/g)) used.add(m[1]);
   for (const m of text.matchAll(/data-(?:i18n(?:-[a-z]+)?|hk)="([a-z0-9_.]+)"/g)) used.add(m[1]);
@@ -41,6 +51,10 @@ if (uiKeys.join() !== msKeys.join()) fail(`ui/milestones.js catalogue differs: $
 const msRs = fs.readFileSync(path.join(__dirname, "..", "src-tauri", "src", "milestones.rs"), "utf8");
 const rsKeys = [...msRs.matchAll(/^    def\("([a-z0-9_]+)", "/gm)].map((m) => m[1]);
 if (rsKeys.join() !== msKeys.join()) fail(`src-tauri/src/milestones.rs catalogue differs: ${rsKeys.join()}`);
+
+for (const x of ["sci", "esci", "scopus", "trdizin", "other_int", "book_int", "book_nat", "none", "empty"]) for (const l of ["tr", "en"]) if (!dict[l]["cf.idx_" + x]) fail(`missing ${l} cf.idx_${x}`);
+for (const x of ["article", "review", "book", "book-chapter", "editorial", "letter", "software-paper", "unknown", "preprint", "repository", "dissertation", "conference-paper", "dataset", "other"]) for (const l of ["tr", "en"]) if (!dict[l]["cf.type_" + x]) fail(`missing ${l} cf.type_${x}`);
+for (const x of ["cf.warn_no_volume_issue", "cf.warn_not_reread", "cf.warn_no_year", "cf.why_self_orcid", "cf.why_self_name", "cf.why_self_user"]) for (const l of ["tr", "en"]) if (!dict[l][x]) fail(`missing ${l} ${x}`);
 
 const abbr = /^\s*\d+\s?[A-Za-zÇĞİÖŞÜçğıöşü]\s*$/; // 30G, 12A, 3Y, 12M
 for (const l of ["tr", "en"]) {

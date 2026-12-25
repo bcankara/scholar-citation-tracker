@@ -109,6 +109,8 @@ pub struct Ctx {
     pub coauthors: HashSet<String>,
     /// Current calendar year ("new this year").
     pub year: i32,
+    /// The user's "this is / is not a self-citation", by citing id.
+    pub self_marks: HashMap<String, bool>,
 }
 
 impl Ctx {
@@ -117,7 +119,16 @@ impl Ctx {
         let name = db::latest_snapshot(conn)?.map(|s| s.name).unwrap_or_default();
         let mut st = conn.prepare("SELECT authors FROM articles")?;
         let lists = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Ctx::new(orcid, &name, lists.iter().map(String::as_str), year))
+        let mut ctx = Ctx::new(orcid, &name, lists.iter().map(String::as_str), year);
+        let mut st = conn.prepare(
+            "SELECT citing_id, self_override FROM citation_marks WHERE self_override IS NOT NULL ORDER BY updated_at, rowid",
+        )?;
+        let marks = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)))?;
+        for m in marks {
+            let (id, yes) = m?;
+            ctx.self_marks.insert(id, yes);
+        }
+        Ok(ctx)
     }
 
     /// `author_lists` are Scholar author strings (`AB Example, C Sample, ...`).
@@ -133,7 +144,7 @@ impl Ctx {
                 }
             }
         }
-        Ctx { orcid: orcid.trim().to_ascii_uppercase(), name: name.to_string(), coauthors, year }
+        Ctx { orcid: orcid.trim().to_ascii_uppercase(), name: name.to_string(), coauthors, year, self_marks: HashMap::new() }
     }
 
     pub fn name_usable(&self) -> bool {
@@ -164,7 +175,6 @@ pub struct Raw {
     pub precision: String,
     pub venue: String,
     pub doi: String,
-    pub url: String,
     pub authors: String,
     pub countries: String,
     pub institutions: String,
@@ -190,11 +200,11 @@ pub struct Raw {
 pub fn load_raws(conn: &Connection) -> Result<Vec<Raw>> {
     let mut st = conn.prepare(
         "SELECT b.article_key, COALESCE(a.title,''), b.citing_id, b.citing_title, b.citing_date,
-                b.date_precision, b.venue, b.doi, b.url, b.authors, b.countries,
+                b.date_precision, b.venue, b.doi, b.authors, b.countries,
                 b.institutions, b.authorships, b.author_orcids, b.topic, b.topic_field,
                 b.topic_domain, b.work_type, b.language, b.oa_status, b.publisher, b.source_type,
                 b.cited_by, b.enriched, b.source_id, b.issn_list, b.topic_subfield
-         FROM backfill_citations b LEFT JOIN articles a ON a.article_key=b.article_key
+         FROM live_citations b LEFT JOIN articles a ON a.article_key=b.article_key
          ORDER BY b.citing_date DESC, b.citing_id ASC, b.article_key ASC",
     )?;
     let rows = st.query_map([], |r| {
@@ -207,25 +217,24 @@ pub fn load_raws(conn: &Connection) -> Result<Vec<Raw>> {
             precision: r.get(5)?,
             venue: r.get(6)?,
             doi: r.get(7)?,
-            url: r.get(8)?,
-            authors: r.get(9)?,
-            countries: r.get(10)?,
-            institutions: r.get(11)?,
-            authorships: r.get(12)?,
-            author_orcids: r.get(13)?,
-            topic: r.get(14)?,
-            topic_field: r.get(15)?,
-            topic_domain: r.get(16)?,
-            work_type: r.get(17)?,
-            language: r.get(18)?,
-            oa_status: r.get(19)?,
-            publisher: r.get(20)?,
-            source_type: r.get(21)?,
-            cited_by: r.get(22)?,
-            enriched: r.get::<_, i64>(23)? != 0,
-            source_id: r.get(24)?,
-            issn_list: r.get(25)?,
-            topic_subfield: r.get(26)?,
+            authors: r.get(8)?,
+            countries: r.get(9)?,
+            institutions: r.get(10)?,
+            authorships: r.get(11)?,
+            author_orcids: r.get(12)?,
+            topic: r.get(13)?,
+            topic_field: r.get(14)?,
+            topic_domain: r.get(15)?,
+            work_type: r.get(16)?,
+            language: r.get(17)?,
+            oa_status: r.get(18)?,
+            publisher: r.get(19)?,
+            source_type: r.get(20)?,
+            cited_by: r.get(21)?,
+            enriched: r.get::<_, i64>(22)? != 0,
+            source_id: r.get(23)?,
+            issn_list: r.get(24)?,
+            topic_subfield: r.get(25)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -278,7 +287,6 @@ pub struct Work {
     pub year: i32,
     pub venue: String,
     pub doi: String,
-    pub url: String,
     pub countries: Vec<String>,
     pub insts: Vec<Inst>,
     pub authors: Vec<Author>,
@@ -372,20 +380,39 @@ fn parse_authors(json: &str, plain: &str) -> Vec<Author> {
 }
 
 fn classify(w: &Work, ctx: &Ctx) -> Kind {
+    kind_of(&w.id, &w.authors, &w.orcids, ctx)
+}
+
+/// The authors and ORCID iDs of one stored row.
+pub(crate) fn people_of(authorships: &str, plain: &str, author_orcids: &str) -> (Vec<Author>, Vec<String>) {
+    let authors = parse_authors(authorships, plain);
+    let mut orcids = split_list(author_orcids, ',');
+    orcids.extend(authors.iter().filter(|a| !a.orcid.is_empty()).map(|a| a.orcid.clone()));
+    orcids.sort();
+    orcids.dedup();
+    (authors, orcids)
+}
+
+/// How a work relates to the user; the user's own mark for it comes first.
+pub(crate) fn kind_of(id: &str, authors: &[Author], orcids: &[String], ctx: &Ctx) -> Kind {
+    let mark = ctx.self_marks.get(id).copied();
+    if mark == Some(true) {
+        return Kind::SelfName;
+    }
     let mut by_name = false;
-    let mut orcid = !ctx.orcid.is_empty() && w.orcids.contains(&ctx.orcid);
-    for a in &w.authors {
+    let mut orcid = !ctx.orcid.is_empty() && orcids.contains(&ctx.orcid);
+    for a in authors {
         match ctx.is_me(a) {
             Some(true) => orcid = true,
             Some(false) => by_name = true,
             None => {}
         }
     }
-    if orcid {
+    if mark.is_none() && orcid {
         Kind::SelfOrcid
-    } else if by_name {
+    } else if mark.is_none() && by_name {
         Kind::SelfName
-    } else if w.authors.iter().any(|a| author_key(&a.name).is_some_and(|k| ctx.coauthors.contains(&k))) {
+    } else if authors.iter().any(|a| author_key(&a.name).is_some_and(|k| ctx.coauthors.contains(&k))) {
         Kind::Coauthor
     } else {
         Kind::External
@@ -426,11 +453,7 @@ pub fn build_works(raws: &[Raw], article: &str, ctx: &Ctx) -> Vec<Work> {
         let mut articles: Vec<(String, String)> = rows.iter().map(|r| (r.article_key.clone(), r.article_title.clone())).collect();
         articles.sort();
         articles.dedup_by(|a, b| a.0 == b.0);
-        let mut orcids = split_list(&best.author_orcids, ',');
-        let authors = parse_authors(&best.authorships, &best.authors);
-        orcids.extend(authors.iter().filter(|a| !a.orcid.is_empty()).map(|a| a.orcid.clone()));
-        orcids.sort();
-        orcids.dedup();
+        let (authors, orcids) = people_of(&best.authorships, &best.authors, &best.author_orcids);
         let mut w = Work {
             id: id.to_string(),
             title: best.title.clone(),
@@ -441,7 +464,6 @@ pub fn build_works(raws: &[Raw], article: &str, ctx: &Ctx) -> Vec<Work> {
             start,
             venue: best.venue.trim().to_string(),
             doi: best.doi.clone(),
-            url: best.url.clone(),
             countries: split_list(&best.countries, ','),
             insts: parse_insts(&best.institutions),
             authors,
@@ -1211,7 +1233,7 @@ impl Model {
                 year: w.year,
                 date: w.date.clone(),
                 doi: w.doi.clone(),
-                url: w.url.clone(),
+                url: db::work_url(&w.doi, &w.id),
                 cited_by: w.cited_by.unwrap_or(0),
                 articles: w.articles.iter().map(|a| a.1.clone()).collect(),
                 article_key: w.articles.first().map(|a| a.0.clone()).unwrap_or_default(),

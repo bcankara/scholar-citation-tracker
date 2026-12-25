@@ -138,3 +138,20 @@ p b { font-weight: 600; color: var(--ink); }
 .ojp-dash { display: inline-block; width: 30px; text-align: center; color: var(--ink-3); }
 table.citing td.col-ojp, table.citing th.col-ojp { width: 40px; text-align: center; }
 .ojp-tbl td.ojpc, .ojp-tbl th.ojpc { width: 44px; text-align: center; }
+
+/* citation file */
+.cf-doc { margin-bottom: 14pt; }
+.cf-doc h1 { font-size: 22pt; font-weight: 600; margin-bottom: 8pt; }
+.cf-doc dl { display: grid; grid-template-columns: 30mm 1fr; gap: 2pt 10pt; margin: 0; }
+.cf-doc dt { color: var(--ink-3); }
+.cf-doc dd { margin: 0; }
+.cf-art h2, .cf-left h2 { font-size: 12pt; }
+.cf-own { font-size: 9pt; color: var(--ink-2); break-after: avoid; page-break-after: avoid; }
+.cf-art ol { list-style: none; margin: 0; padding: 0; }
+.cf-art li { display: flex; gap: 6pt; margin-bottom: 5pt; font-size: 9.5pt; break-inside: avoid; page-break-inside: avoid; overflow-wrap: anywhere; }
+.cf-num { flex: none; width: 24pt; text-align: right; font-variant-numeric: tabular-nums; }
+.cf-small { font-size: 8pt; color: var(--ink-3); }
+.cf-left table { table-layout: fixed; font-size: 8.5pt; overflow-wrap: anywhere; }
+.cf-left th:nth-child(1) { width: 24%; }
+.cf-left th:nth-child(3) { width: 18%; }
+.cf-source { margin-top: 12pt; font-size: 8.5pt; color: var(--ink-3); border-top: 0.5pt solid var(--rule); padding-top: 4pt; }

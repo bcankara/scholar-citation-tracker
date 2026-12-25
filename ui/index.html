@@ -78,11 +78,23 @@
         <button id="budgetClose" class="btn btn-icon" type="button" data-i18n-aria="budget.dismiss" aria-label="Dismiss"><span class="icon">&#xE711;</span></button>
       </div>
 
+      <div id="noProfile" class="card empty" hidden>
+        <div class="empty-icon icon">&#xE77B;</div>
+        <div class="subtitle" data-i18n="np.title"></div>
+        <p class="secondary" data-i18n="np.text"></p>
+        <button id="noProfileBtn" type="button" class="btn btn-primary"><span data-i18n="np.button"></span></button>
+      </div>
+
       <section id="page-panel" class="page">
         <div id="healthBar" class="infobar warn" role="alert" hidden>
           <span class="icon ib-icon">&#xE7BA;</span>
           <div class="ib-body"><div id="healthText" class="body"></div></div>
           <button id="healthOpenLog" class="btn"><span data-i18n="health.open_log"></span></button>
+        </div>
+        <div id="blockedBar" class="infobar warn" role="status" hidden>
+          <span class="icon ib-icon">&#xE7BA;</span>
+          <div class="ib-body"><div class="body" data-i18n="blk.advice"></div></div>
+          <button id="blockedHelp" type="button" class="btn"><span data-i18n="blk.more"></span></button>
         </div>
         <div id="setupCard" class="card empty setup" hidden>
           <div class="empty-icon icon">&#xE77B;</div>
@@ -205,11 +217,11 @@
             <table class="table" id="articleTable">
               <thead>
                 <tr>
-                  <th data-sort="title" class="col-title" data-i18n="articles.col_title"></th>
-                  <th data-sort="year" class="num" data-i18n="articles.col_year"></th>
-                  <th data-sort="citations" class="num" data-i18n="articles.col_cites"></th>
-                  <th data-sort="today" class="num" data-i18n="articles.col_today"></th>
-                  <th data-sort="d7" class="num" data-i18n="articles.col_d7"></th>
+                  <th data-sort="title" class="col-title" aria-sort="none"><button type="button" class="th-sort" data-i18n="articles.col_title"></button></th>
+                  <th data-sort="year" class="num" aria-sort="none"><button type="button" class="th-sort" data-i18n="articles.col_year"></button></th>
+                  <th data-sort="citations" class="num" aria-sort="none"><button type="button" class="th-sort" data-i18n="articles.col_cites"></button></th>
+                  <th data-sort="today" class="num" aria-sort="none"><button type="button" class="th-sort" data-i18n="articles.col_today"></button></th>
+                  <th data-sort="d7" class="num" aria-sort="none"><button type="button" class="th-sort" data-i18n="articles.col_d7"></button></th>
                 </tr>
               </thead>
               <tbody id="articleBody"></tbody>
@@ -249,6 +261,7 @@
             <div class="toolbar">
               <label class="search"><span class="icon">&#xE721;</span><input id="citingSearch" type="search" data-i18n-placeholder="cw.search" autocomplete="off"></label>
               <select id="citingArticle" class="input select citing-select" data-i18n-aria="cw.article_filter" aria-label="Article"></select>
+              <select id="citingYear" class="input select" data-i18n-aria="cf.year_filter" aria-label="Year"></select>
               <span id="citingCount" class="caption secondary"></span>
             </div>
             <div class="table-wrap">
@@ -480,7 +493,36 @@
       </section>
 
       <section id="page-report" class="page" hidden>
-        <div class="settings">
+        <div class="seg rep-view" id="repView" role="group" data-i18n-aria="cf.view_label" aria-label="View">
+          <button type="button" data-view="report" aria-pressed="true" data-i18n="nav.report"></button>
+          <button type="button" data-view="cf" aria-pressed="false" data-i18n="cf.title"></button>
+        </div>
+        <div id="cfView" hidden>
+          <p class="secondary cf-intro" data-i18n="cf.intro"></p>
+          <div class="card cf-card">
+            <div class="toolbar cf-tools">
+              <select id="cfYear" class="input select" data-i18n-aria="cf.year_filter" aria-label="Year"></select>
+              <select id="cfArticle" class="input select citing-select" data-i18n-aria="cw.article_filter" aria-label="Article"></select>
+              <div id="cfTypesWrap" class="cf-types">
+                <button id="cfTypesBtn" type="button" class="btn" aria-haspopup="true" aria-expanded="false"><span id="cfTypesText"></span><span class="icon">&#xE70D;</span></button>
+                <div id="cfTypesMenu" class="cf-pop cf-types-menu" role="group" data-i18n-aria="cf.types_label" aria-label="Types" hidden></div>
+              </div>
+              <label class="search cf-search"><span class="icon">&#xE721;</span><input id="cfSearch" type="search" data-i18n-placeholder="cf.search" data-i18n-aria="cf.search" autocomplete="off"></label>
+            </div>
+            <div class="toolbar cf-tools">
+              <div id="cfSummary" class="cf-summary"></div>
+              <div class="cf-actions">
+                <button id="cfAdd" type="button" class="btn"><span class="icon">&#xE710;</span><span data-i18n="cf.add_doi"></span></button>
+                <button id="cfXlsx" type="button" class="btn"><span class="icon">&#xE896;</span><span data-i18n="cf.xlsx"></span></button>
+                <button id="cfPdf" type="button" class="btn btn-primary"><span class="icon">&#xE8A5;</span><span data-i18n="cf.pdf"></span></button>
+              </div>
+            </div>
+            <div id="cfInfo" class="infobar" role="status" hidden></div>
+            <div id="cfPending" class="caption secondary cf-pending" hidden></div>
+            <div id="cfList" class="cf-list"></div>
+          </div>
+        </div>
+        <div class="settings" id="repViewReport">
           <div id="reportInfo" class="infobar" hidden></div>
           <div class="sgroup-title body-strong" data-i18n="rep.group_range"></div>
           <div class="scard">
@@ -547,6 +589,7 @@
           <div class="card chart-card rep-preview">
             <div id="repPreviewSummary" class="caption secondary"></div>
             <div id="repPreviewGrid" class="prev-grid"></div>
+            <div id="repPreviewMore" class="caption secondary" hidden></div>
           </div>
           <div class="sactions"><button id="repCreate" class="btn btn-primary"><span class="icon">&#xE8A5;</span><span id="repCreateText" data-i18n="rep.create"></span></button></div>
           <div class="caption secondary hint" data-i18n="rep.hint"></div>
@@ -765,6 +808,8 @@
           <div class="card help-card" id="help-ojp-data"><h2 data-i18n="help.ojp_data_h"></h2><p data-hk="help.ojp_data_1"></p><p><span data-hk="help.ojp_data_2"></span> <button id="helpCredits" class="btn btn-link" type="button"><span data-i18n="help.open_credits"></span></button></p></div>
           <div class="sgroup-title body-strong" data-i18n="help.g_app"></div>
           <div class="card help-card" id="help-app"><dl class="help-dl"><dt data-i18n="help.f_panel_t"></dt><dd data-i18n="help.f_panel_d"></dd><dt data-i18n="help.f_articles_t"></dt><dd data-i18n="help.f_articles_d"></dd><dt data-i18n="help.f_citing_t"></dt><dd data-i18n="help.f_citing_d"></dd><dt data-i18n="help.f_analysis_t"></dt><dd data-i18n="help.f_analysis_d"></dd><dt data-i18n="help.f_report_t"></dt><dd data-i18n="help.f_report_d"></dd><dt data-i18n="help.f_counts_t"></dt><dd data-i18n="help.f_counts_d"></dd><dt data-i18n="help.f_data_t"></dt><dd data-i18n="help.f_data_d"></dd></dl></div>
+          <div class="card help-card" id="help-block"><h2 data-i18n="help.block_h"></h2><p data-i18n="help.block_1"></p><p data-i18n="help.block_2"></p></div>
+          <div class="card help-card" id="help-cf"><h2 data-i18n="cf.title"></h2><p data-i18n="help.cf_1"></p><p data-i18n="help.cf_2"></p><p data-i18n="help.cf_3"></p></div>
           <div class="sgroup-title body-strong" data-i18n="help.g_ms"></div>
           <div class="card help-card" id="help-ms"><h2 data-i18n="help.ms_h"></h2><p data-i18n="help.ms_1"></p><p data-i18n="help.ms_2"></p><p data-i18n="help.ms_3"></p></div>
         </div>
@@ -886,10 +931,44 @@
         <span class="caption secondary" data-i18n="art.doi_hint"></span>
         <span class="caption secondary" data-i18n="art.doi_where"></span>
         <span id="doiError" class="caption field-error" role="alert" hidden></span>
+        <span id="doiWait" class="caption secondary" role="status" data-i18n="art.doi_wait" hidden></span>
       </label>
       <div class="modal-actions">
         <button id="doiCancel" type="button" class="btn"><span data-i18n="dialog.cancel"></span></button>
+        <button id="doiNext" type="button" class="btn" hidden><span data-i18n="art.doi_save_next"></span></button>
         <button id="doiSave" type="submit" class="btn btn-primary"><span data-i18n="art.doi_save"></span></button>
+      </div>
+    </form>
+  </div>
+  <div id="cfMenu" class="cf-pop" role="menu" hidden></div>
+  <div id="cfYearDialog" class="modal" hidden>
+    <form class="modal-card" id="cfYearForm" role="dialog" aria-modal="true" aria-labelledby="cfYearTitle" autocomplete="off" novalidate>
+      <div id="cfYearTitle" class="subtitle" data-i18n="cf.year_change"></div>
+      <p id="cfYearWork" class="caption secondary doi-article"></p>
+      <label class="field">
+        <input id="cfYearInput" class="input input-num" type="number" step="1" data-i18n-aria="cf.col_year" aria-label="Year">
+        <span id="cfYearHint" class="caption secondary"></span>
+        <span id="cfYearError" class="caption field-error" role="alert" hidden></span>
+      </label>
+      <div class="modal-actions">
+        <button id="cfYearReset" type="button" class="btn"><span data-i18n="cf.year_reset"></span></button>
+        <button id="cfYearCancel" type="button" class="btn"><span data-i18n="dialog.cancel"></span></button>
+        <button type="submit" class="btn btn-primary"><span data-i18n="cf.save"></span></button>
+      </div>
+    </form>
+  </div>
+  <div id="cfDoiDialog" class="modal" hidden>
+    <form class="modal-card" id="cfDoiForm" role="dialog" aria-modal="true" aria-labelledby="cfDoiTitle" autocomplete="off">
+      <div id="cfDoiTitle" class="subtitle" data-i18n="cf.add_doi"></div>
+      <p data-i18n="cf.doi_text"></p>
+      <label class="field"><span class="caption secondary" data-i18n="cf.doi_article"></span><select id="cfDoiArticle" class="input select"></select></label>
+      <label class="field"><span class="caption secondary" data-i18n="cf.doi_field"></span>
+        <input id="cfDoiInput" class="input" type="text" spellcheck="false" data-i18n-placeholder="art.doi_placeholder">
+        <span id="cfDoiError" class="caption field-error" role="alert" hidden></span>
+      </label>
+      <div class="modal-actions">
+        <button id="cfDoiCancel" type="button" class="btn"><span data-i18n="dialog.cancel"></span></button>
+        <button id="cfDoiSave" type="submit" class="btn btn-primary"><span data-i18n="cf.doi_add"></span></button>
       </div>
     </form>
   </div>
@@ -954,6 +1033,7 @@
   <script src="citers.js"></script>
   <script src="milestones.js"></script>
   <script src="country-unlock.js"></script>
+  <script src="citation-file.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

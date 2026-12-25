@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "blocked",
+  "description": "Window shown when Google Scholar blocks the request",
+  "windows": ["blocked"],
+  "permissions": [
+    "core:default"
+  ]
+}
