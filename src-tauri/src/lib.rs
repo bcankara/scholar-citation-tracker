@@ -1763,6 +1763,7 @@ pub fn run() {
             request_openalex_key,
             updater::check_for_updates,
             updater::get_pending_update,
+            updater::last_update_check,
             updater::install_update,
             updater::update_later,
             updater::app_version,

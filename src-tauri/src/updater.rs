@@ -1,8 +1,10 @@
 //! In-app updates through the Tauri updater plugin.
 //!
 //! The app checks the GitHub release feed (`latest.json`) about a minute after start and then
-//! every six hours (when "check automatically" is on). Background failures are silent; only the
-//! manual check from Settings reports its result. When a background check finds a version the
+//! every half hour (when "check automatically" is on). The schedule follows the wall clock, so a
+//! check that fell due while the computer slept runs right after it wakes. A failed check is tried
+//! again after a few minutes. Background failures raise no message, but the About card shows the
+//! time and the result of the last check. When a background check finds a version the
 //! user has not postponed, a small separate window (`update.html`) opens, so the news reaches
 //! the user while the main window is hidden in the tray. "Later" and closing that window
 //! postpone the version for 24 hours (kept in `app_state`). Installing downloads the signed installer,
@@ -24,8 +26,14 @@ use crate::settings::Settings;
 
 /// First automatic check after start.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
-/// Period of the automatic checks.
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Period of the automatic checks, in seconds.
+const CHECK_EVERY_SECS: u64 = 30 * 60;
+/// First retry after a failed check, in seconds; doubles with every further failure up to the period.
+const RETRY_SECS: u64 = 2 * 60;
+/// How often the loop looks at the clock.
+const TICK: Duration = Duration::from_secs(20);
+/// Limit of one check: without it a connection that goes silent would stop the loop for good.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long "Later" (or closing the window) silences the prompt for that version.
 const SNOOZE_SECS: u64 = 24 * 60 * 60;
 /// `app_state` key of the postponed version: "{version}|{unix seconds}".
@@ -43,6 +51,32 @@ fn first_check_delay() -> Duration {
         return Duration::from_secs(secs);
     }
     FIRST_CHECK_DELAY
+}
+
+/// Period of the checks; debug builds can shorten it with `SCT_UPDATE_EVERY_SECS` for testing.
+fn check_every() -> u64 {
+    #[cfg(debug_assertions)]
+    if let Some(secs) = std::env::var("SCT_UPDATE_EVERY_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        return secs.max(1);
+    }
+    CHECK_EVERY_SECS
+}
+
+/// Seconds until the next check after `failures` failed checks in a row.
+fn next_delay(failures: u32, every: u64) -> u64 {
+    match failures {
+        0 => every,
+        n => RETRY_SECS.saturating_mul(1 << (n - 1).min(16)).min(every),
+    }
+}
+
+/// Whether the check planned for `at` is due. A plan further away than one period can only come
+/// from a clock that was set back, so it counts as due.
+fn is_due(now: u64, at: u64, every: u64) -> bool {
+    now >= at || at - now > every
 }
 
 fn now_secs() -> u64 {
@@ -87,6 +121,17 @@ pub struct Pending {
     installing: AtomicBool,
     /// Postponement kept in memory too: without a profile there is no database to hold it.
     snooze: Mutex<Option<(String, u64)>>,
+    /// Time and result of the last check since the start, for the About card.
+    last: Mutex<Option<LastCheck>>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LastCheck {
+    /// UTC, RFC 3339.
+    pub at: String,
+    /// Same values as `CheckResult::status`.
+    pub status: &'static str,
+    pub error: Option<String>,
 }
 
 impl Pending {
@@ -157,10 +202,26 @@ fn record_event(app: &AppHandle, info: &UpdateInfo) {
     tauri::async_runtime::spawn_blocking(move || events::record(&app, &path, "update", &version, &data));
 }
 
-/// Asks the feed for a newer version. A found update is kept for `install_update` and announced
-/// with the `update-available` event.
+/// Asks the feed for a newer version and keeps the time and the result (`update-checked` event).
 pub async fn check(app: &AppHandle) -> CheckResult {
-    let updater = match app.updater() {
+    let result = ask_feed(app).await;
+    let last = LastCheck {
+        at: db::ts(chrono::Utc::now()),
+        status: result.status,
+        error: result.error.clone(),
+    };
+    *lock(&app.state::<Arc<Pending>>().last) = Some(last.clone());
+    if let Err(e) = app.emit("update-checked", &last) {
+        eprintln!("update-checked event failed: {e}");
+    }
+    result
+}
+
+/// One request to the feed. A found update is kept for `install_update` and announced with the
+/// `update-available` event.
+async fn ask_feed(app: &AppHandle) -> CheckResult {
+    // the limit covers the check only; the download of an update has none
+    let updater = match app.updater_builder().timeout(CHECK_TIMEOUT).build() {
         Ok(u) => u,
         Err(e) => return failure(&e),
     };
@@ -263,9 +324,10 @@ pub fn open_window(app: &AppHandle) {
     }
 }
 
-/// Opens the window for a background find, unless the version is postponed or an install runs.
+/// Opens the window for a background find, unless the version is postponed, an install runs or the
+/// window is open already (it follows `update-available`; it must not take the focus every half hour).
 fn prompt_if_due(app: &AppHandle, info: &UpdateInfo) {
-    if app.state::<Arc<Pending>>().is_installing() {
+    if app.state::<Arc<Pending>>().is_installing() || app.get_webview_window(WINDOW_LABEL).is_some() {
         return;
     }
     if should_prompt(&info.version, read_snooze(app), now_secs()) {
@@ -273,12 +335,19 @@ fn prompt_if_due(app: &AppHandle, info: &UpdateInfo) {
     }
 }
 
-/// Background loop: first check after a minute, then every six hours. Never reports failures.
+/// Background loop: first check after a minute, then every half hour by the wall clock, sooner
+/// after a failure.
 pub async fn run_auto(app: AppHandle, settings: Arc<Mutex<Settings>>) {
     tokio::time::sleep(first_check_delay()).await;
+    let every = check_every();
+    let mut at = now_secs();
+    let mut failures = 0u32;
     loop {
-        if lock(&settings).auto_update {
+        let idle = !app.state::<Arc<Pending>>().is_installing();
+        if idle && lock(&settings).auto_update && is_due(now_secs(), at, every) {
             let r = check(&app).await;
+            failures = if r.status == "error" { failures.saturating_add(1) } else { 0 };
+            at = now_secs() + next_delay(failures, every);
             match (r.status, r.info) {
                 ("available", Some(info)) => {
                     let app2 = app.clone();
@@ -288,7 +357,7 @@ pub async fn run_auto(app: AppHandle, settings: Arc<Mutex<Settings>>) {
                 _ => {}
             }
         }
-        tokio::time::sleep(CHECK_EVERY).await;
+        tokio::time::sleep(TICK.min(Duration::from_secs(every))).await;
     }
 }
 
@@ -308,6 +377,12 @@ pub async fn update_later(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> CheckResult {
     check(&app).await
+}
+
+/// Time and result of the last check since the start, if there was one.
+#[tauri::command]
+pub fn last_update_check(pending: State<'_, Arc<Pending>>) -> Option<LastCheck> {
+    lock(&pending.last).clone()
 }
 
 #[tauri::command]
@@ -375,6 +450,25 @@ mod tests {
     use super::*;
 
     const DAY: u64 = SNOOZE_SECS;
+
+    #[test]
+    fn checks_every_half_hour_and_sooner_after_a_failure() {
+        let every = CHECK_EVERY_SECS;
+        assert_eq!(every, 1800);
+        let delays: Vec<u64> = (0..7).map(|n| next_delay(n, every)).collect();
+        assert_eq!(delays, [1800, 120, 240, 480, 960, 1800, 1800]);
+        assert_eq!(next_delay(u32::MAX, every), every);
+    }
+
+    #[test]
+    fn a_check_missed_during_sleep_is_due_at_once() {
+        let (now, every) = (1_000_000, CHECK_EVERY_SECS);
+        assert!(!is_due(now, now + 60, every));
+        assert!(is_due(now, now, every));
+        assert!(is_due(now + 8 * 3600, now + every, every), "eight hours of sleep");
+        assert!(is_due(now, now + every + 1, every), "the clock was set back");
+        assert!(!is_due(now, now + every, every));
+    }
 
     #[test]
     fn prompts_without_a_snooze() {

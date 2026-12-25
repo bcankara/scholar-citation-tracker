@@ -220,7 +220,8 @@
 
   function renderUpdate() {
     const u = state.update;
-    $("#updateBar").hidden = !u;
+    const later = !!u && state.updateLater?.version === u.version && Date.now() < state.updateLater.until;
+    $("#updateBar").hidden = !u || (later && !state.updating);
     if (!u) return;
     if (!state.updating) {
       $("#updateText").textContent = t("update.ready", { version: u.version });
@@ -229,6 +230,14 @@
     $("#updateNotesWrap").hidden = !window.SCTReleaseNotes.render($("#updateNotes"), u.notes);
     $("#updateNow").disabled = state.updating;
     $("#updateLater").disabled = state.updating;
+  }
+
+  /** "Later" in the bar or the dialog: this version is not offered again for 24 hours, as in the update window. */
+  function postponeUpdate() {
+    if (!state.update || state.updating) return;
+    state.updateLater = { version: state.update.version, until: Date.now() + 24 * 3600 * 1000 };
+    renderUpdate();
+    invoke("update_later").catch((e) => console.error(e));
   }
 
   /** Progress of the update download: the top bar and the About card show the same text. */
@@ -331,6 +340,9 @@
 
   function renderAbout() {
     $("#aboutTitle").textContent = t("about.title", { version: state.version || "…" });
+    const l = state.updateChecked;
+    $("#aboutChecked").hidden = !l;
+    if (l) $("#aboutChecked").textContent = t(l.status === "error" ? "about.last_check_failed" : "about.last_check", { time: fmtDateTime(l.at), error: l.error || "?" });
   }
 
   // ------------------------------------------------------------ header
@@ -3404,7 +3416,7 @@
       if (e.key === "Escape" && state.nc.open && $("#updDialog").hidden) { e.preventDefault(); closeNc(true); }
     });
     // update dialog
-    $("#updDlgLater").addEventListener("click", closeUpdateDialog);
+    $("#updDlgLater").addEventListener("click", () => { closeUpdateDialog(); postponeUpdate(); });
     $("#updDlgNow").addEventListener("click", () => { closeUpdateDialog(); installUpdate(); });
     $("#updDialog").addEventListener("click", (e) => { if (e.target === $("#updDialog")) closeUpdateDialog(); });
     modalKeys($("#updDialog"), closeUpdateDialog);
@@ -3612,7 +3624,7 @@
     modalKeys($("#doiDialog"), closeDoiDialog);
     $("#doiNext").addEventListener("click", () => saveDoi(null, true));
     $("#updateNow").addEventListener("click", installUpdate);
-    $("#updateLater").addEventListener("click", () => { $("#updateBar").hidden = true; });
+    $("#updateLater").addEventListener("click", postponeUpdate);
     $("#checkUpdateBtn").addEventListener("click", checkUpdatesManually);
     $("#aboutInstall").addEventListener("click", installUpdate);
     // "Installed apps" is a Windows page. Elsewhere there is nothing to open: the hint text says
@@ -3736,7 +3748,13 @@
       renderHeader();
       if (was && was !== "idle" && e.payload.state === "idle") loadHealth();
     });
-    await listen("update-available", (e) => { state.update = e.payload; renderUpdate(); });
+    await listen("update-available", (e) => {
+      // the same version is announced again with every check: do not redraw the notes under the reader
+      const known = state.update?.version === e.payload.version && !$("#updateBar").hidden;
+      state.update = e.payload;
+      if (!known) renderUpdate();
+    });
+    await listen("update-checked", (e) => { state.updateChecked = e.payload; renderAbout(); });
     await listen("events-changed", () => { loadEvents(); loadMilestones(); });
     await listen("window-shown", () => { maybePlayCountryUnlocks(); maybePlayMilestones(); });
     await listen("update-progress", (e) => {
@@ -3767,6 +3785,7 @@
     state.version = await safe(() => invoke("app_version"), "");
     state.ojpMeta = await safe(() => invoke("get_ojp_meta"), null);
     L.ojp.setMeta(state.ojpMeta);
+    state.updateChecked = await safe(() => invoke("last_update_check"), null);
     renderAbout();
     state.update = await safe(() => invoke("get_pending_update"), null);
     renderUpdate();

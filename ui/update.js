@@ -60,6 +60,12 @@
     }
   }
 
+  function fill(info) {
+    $("#updTitle").textContent = t("upd.title", { version: info.version });
+    $("#updNotesWrap").hidden = !window.SCTReleaseNotes.render($("#updNotes"), info.notes);
+    $("#updInstall").disabled = installing;
+  }
+
   async function init() {
     const safe = async (f, d) => { try { return await f(); } catch (e) { return d; } };
     const platform = await safe(() => invoke("platform"), "windows");
@@ -69,11 +75,10 @@
     window.I18N.setLang(settings && settings.language ? settings.language : navigator.language);
     nf = new Intl.NumberFormat(window.I18N.locale);
 
-    const info = await safe(() => invoke("get_pending_update"), null);
+    let info = await safe(() => invoke("get_pending_update"), null);
     const current = info ? info.current : await safe(() => invoke("app_version"), "");
     if (info) {
-      $("#updTitle").textContent = t("upd.title", { version: info.version });
-      $("#updNotesWrap").hidden = !window.SCTReleaseNotes.render($("#updNotes"), info.notes);
+      fill(info);
     } else {
       $("#updTitle").textContent = t("upd.none");
       $("#updInstall").disabled = true;
@@ -87,6 +92,12 @@
       if (e.key === "Escape" && !installing) { e.preventDefault(); if ($("#updClose").hidden) later(); else $("#updClose").click(); }
     });
 
+    // a still newer version found while the window is open
+    await listen("update-available", (e) => {
+      if (info?.version === e.payload.version) return;
+      info = e.payload;
+      if (!installing) fill(info);
+    });
     await listen("update-progress", (e) => {
       const p = e.payload;
       setBusy(true);
