@@ -242,9 +242,12 @@ pub fn open_window(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
+    // room for the list of changes; without one the window only holds the version and the buttons
+    let has_notes = lock(&app.state::<Arc<Pending>>().update).as_ref().is_some_and(|u| info_of(u).notes.is_some());
+    let height = if has_notes { 500.0 } else { 260.0 };
     let built = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("update.html".into()))
         .title("Scholar Citation Tracker")
-        .inner_size(460.0, 320.0)
+        .inner_size(500.0, height)
         .center()
         .resizable(false)
         .maximizable(false)

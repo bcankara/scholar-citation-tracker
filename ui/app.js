@@ -226,9 +226,7 @@
       $("#updateText").textContent = t("update.ready", { version: u.version });
       $("#updateProgress").hidden = true;
     }
-    const notes = $("#updateNotes");
-    notes.textContent = u.notes || "";
-    $("#updateNotesWrap").hidden = !u.notes;
+    $("#updateNotesWrap").hidden = !window.SCTReleaseNotes.render($("#updateNotes"), u.notes);
     $("#updateNow").disabled = state.updating;
     $("#updateLater").disabled = state.updating;
   }
@@ -287,8 +285,7 @@
       $("#aboutResultText").textContent = avail ? t("about.available_here", { version: u.version }) : r.text;
       $("#aboutProgress").hidden = true;
     }
-    $("#aboutNotes").textContent = avail ? u.notes || "" : "";
-    $("#aboutNotesWrap").hidden = !(avail && u.notes);
+    $("#aboutNotesWrap").hidden = !window.SCTReleaseNotes.render($("#aboutNotes"), avail ? u.notes : "");
     $("#aboutInstall").hidden = !avail;
     $("#aboutInstall").disabled = state.updating;
   }
@@ -3188,28 +3185,11 @@
 
   // ------------------------------------------------------------ update found: dialog
   let updDlgOpener = null;
-  /** Release notes are written in Turkish and English under "## Türkçe" and "## English": keep the UI language's part. */
-  function langSection(text) {
-    const parts = text.split(/^##\s+(Türkçe|English)\s*$/m);
-    if (parts.length < 3) return text;
-    const want = window.I18N.lang === "tr" ? "Türkçe" : "English";
-    for (let i = 1; i < parts.length; i += 2) if (parts[i] === want) return parts[i + 1];
-    return text;
-  }
-
-  /** The first lines of the release notes, plain text, cut at a line end. */
-  function notesExcerpt(notes) {
-    const plain = langSection(String(notes || "").replace(/\r/g, "")).replace(/^#{1,6}\s*/gm, "").replace(/\*\*/g, "").trim();
-    if (plain.length <= 600) return plain;
-    const cut = plain.slice(0, 600), i = cut.lastIndexOf("\n");
-    return (i > 300 ? cut.slice(0, i) : cut).trimEnd() + "…";
-  }
   function showUpdateDialog(u) {
     if (!u) return;
     $("#updDlgTitle").textContent = t("update.dlg_title", { version: u.version });
-    const notes = notesExcerpt(u.notes);
-    $("#updDlgNotes").textContent = notes;
-    $("#updDlgNotesWrap").hidden = !notes;
+    $("#updDlgNotesWrap").hidden = !window.SCTReleaseNotes.render($("#updDlgNotes"), u.notes);
+    $("#updDlgNotes").scrollTop = 0;
     updDlgOpener = document.activeElement && document.activeElement !== document.body ? document.activeElement : $("#checkUpdateBtn");
     $("#updDialog").hidden = false;
     $("#updDlgNow").focus();

@@ -117,6 +117,11 @@ jobs:
         shell: pwsh
         run: node tools/check_ojp_contrast.js
 
+      # The text of the update screens has to exist for this version, in both languages.
+      - name: Check the update notes
+        shell: pwsh
+        run: node tools/check_update_notes.js
+
       - name: Build and (for tags) draft the release
         id: tauri
         uses: tauri-apps/tauri-action@v1
@@ -286,9 +291,10 @@ jobs:
             echo "**Warning:** the macOS build did not finish, so latest.json covers Windows only (no darwin-aarch64 / darwin-x86_64). Macs will not be offered this version." >> "$GITHUB_STEP_SUMMARY"
           fi
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          # The release notes of the draft this tag just produced, so the app shows them.
-          notes=$(gh api "repos/$REPO/releases" \
-            | jq -r --arg tag "$TAG" '[.[] | select(.tag_name == $tag)][0].body // ""')
+          # What the app shows on its update screens, in Turkish and English. The body of the release
+          # is written by hand after this run, so the text for the app comes from the repository.
+          notes=$(cat "update-notes/$version.md")
+          test -n "$notes"
           jq -s --arg version "$version" \
                 --arg notes "$notes" \
                 --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \

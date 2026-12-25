@@ -394,7 +394,7 @@ select.input option { background: var(--pop-bg); color: var(--text); }
 .infobar.warn .ib-icon { color: var(--warn); }
 .ib-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .update-notes summary { cursor: pointer; }
-.update-notes > div { margin-top: 4px; max-height: 140px; overflow: auto; white-space: pre-wrap; user-select: text; color: var(--text-2); }
+.update-notes > div { margin-top: 4px; max-height: 240px; overflow: auto; user-select: text; color: var(--text-2); }
 #updateBar { margin: 0 0 12px; }
 #updateBar .bf-progress { margin-top: 4px; }
 .about-links { display: flex; gap: 16px; margin-top: 4px; align-items: baseline; }
@@ -1054,7 +1054,13 @@ button.nc-line { cursor: pointer; }
 .nc-empty { padding: 24px 16px; text-align: center; color: var(--text-2); }
 .backbar { margin: -4px 0 12px; }
 .backbar .btn { height: 28px; padding: 0 12px 0 8px; }
-.upd-notes { max-height: 160px; overflow: auto; margin-top: 4px; padding: 8px; border-radius: 4px; background: var(--neutral-bg); white-space: pre-wrap; user-select: text; color: var(--text-2); }
+.upd-notes { max-height: min(300px, 45vh); overflow: auto; margin-top: 4px; padding: 8px; border-radius: 4px; background: var(--neutral-bg); user-select: text; color: var(--text-2); }
+/* headings and bullets of the release notes (release-notes.js) */
+:is(.upd-notes, .update-notes > div) h3 { margin: 10px 0 2px; font: inherit; font-weight: 600; color: var(--text); }
+:is(.upd-notes, .update-notes > div) h3:first-child { margin-top: 0; }
+:is(.upd-notes, .update-notes > div) ul { margin: 0; padding-left: 18px; }
+:is(.upd-notes, .update-notes > div) li { margin: 2px 0; }
+:is(.upd-notes, .update-notes > div) p { margin: 0 0 4px; }
 .upd-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ------------------------------------------------------------ panel countries (Design B badges & unlock animation) */

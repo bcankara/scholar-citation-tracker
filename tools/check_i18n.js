@@ -25,7 +25,7 @@ for (const [k, rules] of Object.entries(window.I18N.enOne)) {
 }
 
 const used = new Set();
-for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "country-unlock.js", "milestones.js", "update.js", "blocked.js", "citation-file.js", "index.html", "update.html", "blocked.html"]) {
+for (const f of ["app.js", "charts.js", "citers.js", "citers-lib.js", "yearheat.js", "report.js", "country-unlock.js", "milestones.js", "update.js", "release-notes.js", "blocked.js", "citation-file.js", "index.html", "update.html", "blocked.html"]) {
   const text = fs.readFileSync(path.join(ui, f), "utf8");
   for (const m of text.matchAll(/\bt\(\s*["'`]([a-z0-9_.]+)["'`]/g)) used.add(m[1]);
   for (const m of text.matchAll(/data-(?:i18n(?:-[a-z]+)?|hk)="([a-z0-9_.]+)"/g)) used.add(m[1]);

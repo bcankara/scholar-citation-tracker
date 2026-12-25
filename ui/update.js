@@ -8,25 +8,7 @@
   const t = (k, p) => window.I18N.t(k, p);
   const $ = (s) => document.querySelector(s);
   let installing = false;
-  let hasNotes = false;
   let nf = new Intl.NumberFormat("en-US");
-
-  /** Release notes are written in Turkish and English under "## Türkçe" and "## English": keep the UI language's part. */
-  function langSection(text) {
-    const parts = text.split(/^##\s+(Türkçe|English)\s*$/m);
-    if (parts.length < 3) return text;
-    const want = window.I18N.lang === "tr" ? "Türkçe" : "English";
-    for (let i = 1; i < parts.length; i += 2) if (parts[i] === want) return parts[i + 1];
-    return text;
-  }
-
-  /** Release notes in a short, plain form: no markdown heading marks or bold, at most 600 characters. */
-  function notesExcerpt(notes) {
-    const plain = langSection(String(notes || "").replace(/\r/g, "")).replace(/^#{1,6}\s*/gm, "").replace(/\*\*/g, "").trim();
-    if (plain.length <= 600) return plain;
-    const cut = plain.slice(0, 600), i = cut.lastIndexOf("\n");
-    return (i > 300 ? cut.slice(0, i) : cut).trimEnd() + "…";
-  }
 
   function showProgress(text, pct) {
     $("#updProgress").hidden = false;
@@ -34,19 +16,14 @@
     if (pct !== null && pct !== undefined) $("#updBarFill").style.width = pct + "%";
   }
 
-  // the notes make room for the progress bar and the error text
-  function showNotes(on) { $("#updNotesWrap").hidden = !(on && hasNotes); }
-
   function setBusy(on) {
     installing = on;
-    if (on) showNotes(false);
     $("#updLater").disabled = on;
     $("#updInstall").disabled = on;
   }
 
   function showError(text) {
     setBusy(false);
-    showNotes(false);
     $("#updProgress").hidden = true;
     $("#updError").hidden = false;
     $("#updError").textContent = text;
@@ -96,10 +73,7 @@
     const current = info ? info.current : await safe(() => invoke("app_version"), "");
     if (info) {
       $("#updTitle").textContent = t("upd.title", { version: info.version });
-      const notes = notesExcerpt(info.notes);
-      $("#updNotes").textContent = notes;
-      hasNotes = !!notes;
-      showNotes(true);
+      $("#updNotesWrap").hidden = !window.SCTReleaseNotes.render($("#updNotes"), info.notes);
     } else {
       $("#updTitle").textContent = t("upd.none");
       $("#updInstall").disabled = true;

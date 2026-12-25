@@ -5,8 +5,10 @@
 .upd-logo { width: 44px; height: 44px; flex: none; border-radius: 8px; }
 .upd-head-text { min-width: 0; }
 .upd-title { font: 600 18px/24px var(--font-display); }
-/* about eight lines of the release notes, the rest scrolls */
-.upd .upd-notes { max-height: 128px; margin-top: 4px; }
+/* the release notes take the room that is left and scroll inside it */
+.upd-notes-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.upd-notes-wrap[hidden] { display: none; }
+.upd .upd-notes { flex: 1; min-height: 0; max-height: none; font-size: 13px; line-height: 19px; padding: 10px 12px; }
 
 .upd-progress { flex: none; display: flex; flex-direction: column; gap: 6px; }
 .upd-error { color: var(--neg); background: var(--neg-bg); border-radius: 4px; padding: 8px; user-select: text; word-break: break-word; max-height: 96px; overflow: auto; flex: none; }
