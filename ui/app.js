@@ -2747,9 +2747,13 @@
     $("#repCreate").disabled = noProfile() || !state.overview?.snapshot;
   }
 
+  /** The citation file is switched off until it is reworked: its tab is shown but cannot be opened, and
+   *  the help does not describe it. What was entered stays stored. `true` brings all of it back. */
+  const CITATION_FILE_ON = false;
+
   /** The Report page has two views; the last one used is remembered. */
   function setRepView(view, remember) {
-    const cf = view === "cf";
+    const cf = CITATION_FILE_ON && view === "cf";
     if (remember) localStorage.setItem("cf.view", view);
     $("#cfView").hidden = !cf;
     $("#repViewReport").hidden = cf;
@@ -2757,7 +2761,7 @@
     if (cf) window.CitationFile.refresh();
     else { window.CitationFile.leave(); renderReportPreview(); }
   }
-  const repView = () => (localStorage.getItem("cf.view") === "cf" ? "cf" : "report");
+  const repView = () => (CITATION_FILE_ON && localStorage.getItem("cf.view") === "cf" ? "cf" : "report");
 
   function reportInfo(text, err) {
     const bar = $("#reportInfo");
@@ -3516,6 +3520,9 @@
       articles: async () => { if (!state.articles.length) await loadArticles(); return state.articles.slice().sort((a, b) => (b.citations ?? 0) - (a.citations ?? 0)); },
     });
     $$("#repView button").forEach((b) => b.addEventListener("click", () => setRepView(b.dataset.view, true)));
+    $('#repView button[data-view="cf"]').disabled = !CITATION_FILE_ON;
+    $("#cfSoon").hidden = CITATION_FILE_ON;
+    $("#help-cf").hidden = !CITATION_FILE_ON;
     window.Citers.init({
       invoke, range: anRangeDays, openList: openCitersList, refresh: refreshNow, openHelp,
       resetRange: () => { state.an.range = "all"; renderAnalysis(); },

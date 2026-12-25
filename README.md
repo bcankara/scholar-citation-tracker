@@ -18,7 +18,6 @@ The interface is available in **English** and **Turkish**. On first launch the l
 - A 0-100 **OJP** journal score next to every citing work whose journal is known (sortable, in the Analysis and in the exports), a Help page that explains it, and a Licences and credits page.
 - Quiet **Milestones**: 27 markers in seven categories, each with up to five tiers, shown in a Panel card and on a page of their own. A detail window lists the works behind every tier, with the date and source of the evidence.
 - A filterable list of the citing works (title linked to DOI/OpenAlex); each article and each Scholar change links to that article's cited-by list on Scholar.
-- A **Citation file** for incentive, appointment and promotion files: numbered references, self-citations set apart, index and evidence entered by you, Excel and PDF output.
 - A PDF report with selectable charts, an Excel export and a weekly summary notification.
 - English and Turkish interface, light and dark theme, in-app signed updates.
 
@@ -141,12 +140,6 @@ Choose the range, the language and the charts for a PDF; a live preview shows th
 
 <img src="docs/images/en-report.png" alt="Report page with the optional Citing-works sections ticked and shown in the live preview" width="100%">
 
-### Citation file
-
-A citation by citation list for incentive, appointment and promotion files: the citations your articles received in the chosen year, grouped by article and numbered, with full references. Self-citations, preprints, theses, conference papers and records that are only in a repository stay out, each with its reason. Export the list to Excel or print it as a PDF.
-
-<img src="docs/images/en-citation-file.png" alt="Citation file: numbered references grouped by article, with index, evidence and note columns" width="100%">
-
 ### Settings and updates
 
 Settings holds the profile, interval, language, data folder, API keys, historical data and export. About shows the version and checks for updates; the result is always shown.
@@ -254,7 +247,6 @@ Each Scholar row, and each article in the Articles tab, has **View on Scholar**.
 - **Forecast (Analysis > Trend).** One continuous cumulative line with a forecast to the end of the year, drawn as a range. The rate is the average of 30-day windows between Scholar snapshots (newest first, up to six), the range follows how much the windows differ, the first scan is never counted as growth, and the forecast is hidden until the snapshots cover 60 days. A goal you type in gives "N citations expected around <month year>". Always labelled as an estimate; the goal is stored in the local database.
 - **Fastest rising (Analysis > Articles).** The five articles that gained the most in the last 30 or 90 days, with its basis stated (see [Scholar and OpenAlex do not count the same](#scholar-and-openalex-do-not-count-the-same-and-openalex-is-late)). What the next h-index and i10-index need is on the Indices tab and on the dashboard cards.
 - **PDF report (Report tab).** Choose a date range, the report language (Turkish or English) and whether to include the citing-works list and the charts, then **Create PDF**. The A4 PDF with page numbers contains a title page (profile name, ORCID iD, range, generation date), summary metrics (total, since-year, h, i10, change in the range), a table per article (citations at the end of the range, gained in the range), charts (total over time, per year), optionally the citing works of the range (date, title, venue, cited article) and a sources-and-method note. The report is an HTML page (`ui/report.html`) rendered in a hidden window and printed to PDF by the platform's own webview printing (`PrintToPdf` on WebView2, an `NSPrintOperation` on `WKWebView`), so Turkish characters come from the system font. Both produce the same A4 pages; on macOS the job is sent straight to a PDF file through Core Printing, so no printer has to be configured.
-- **Citation file (Report tab > Citation file).** Each row is one pair of your article and a citing work; a work that cites two of your articles is two rows. Filter by year, article and publication type. Every row that is left out says why and can be put in with one click; from the row menu you can leave a row out, correct the self-citation decision (the correction applies everywhere in the app) or change the year: a work that appeared online in one year and in print in the next is listed under its online year. The **index** (SCI-E / SSCI / AHCI, ESCI, Scopus, TR Dizin and so on) is never guessed; you enter it once per journal and it applies to all rows of that journal. The evidence mark and the note belong to the row. A work that OpenAlex did not link to the article can be added by DOI and is not removed by refreshes. Volume, issue and pages come from OpenAlex. The app computes no points and imitates no institution's form. The Excel file has the list, the rows left out and a summary with formulas; the PDF has the references with the same numbers.
 - **Excel export (Settings > Export).** One .xlsx with the sheets Summary (snapshot history), Articles (latest values with today / 7 / 30-day changes), Article history (long format), Citing works and Yearly. Header rows are bold and filled, frozen and filtered; dates are real Excel dates; sheet names and headers follow the interface language. The two CSV exports remain.
 - **Weekly summary.** On the first start on Monday at or after 09:00 (local time), once per ISO week, a notification says "This week +N citations; most: <article> (+k)". It is skipped when the week has no data. Switch: **Settings > Weekly summary notification** (on by default; it also needs "Notifications").
 

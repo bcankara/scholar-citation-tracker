@@ -18,7 +18,6 @@ Arayüz **Türkçe** ve **İngilizce** olarak sunulur. İlk açılışta dil, i�
 - Dergisi bilinen her atıf yapan yayının yanında 0-100 arası bir **OJP** dergi puanı (sıralanabilir; Analiz ve dışa aktarımlarda da yer alır), onu açıklayan bir Yardım sayfası ve bir Lisanslar ve emeği geçenler sayfası.
 - Sakin **Kilometre taşları**: yedi kategoride, her biri en çok beş kademeli 27 işaret; Panel kartında ve kendi sayfasında. Ayrıntı penceresi her kademenin arkasındaki yayınları, kanıtın tarihi ve kaynağıyla gösterir.
 - Atıf yapan yayınların süzülebilir listesi (başlık DOI/OpenAlex kaydına bağlanır); her makale ve her Scholar değişikliğinden o makalenin Scholar'daki atıf listesine bağlantı.
-- Teşvik, atama ve yükseltme için **Atıf dosyası**: numaralı künyeler, öz atıf ayrımı, sizin girdiğiniz dizin ve kanıt bilgisi, Excel ve PDF çıktısı.
 - Seçilebilir grafiklerle PDF rapor, Excel dışa aktarma ve haftalık özet bildirimi.
 - Türkçe ve İngilizce arayüz, açık ve koyu tema, uygulama içi imzalı güncellemeler.
 
@@ -141,12 +140,6 @@ PDF için aralığı, dili ve grafikleri seçin; canlı önizleme bunları göst
 
 <img src="docs/images/tr-report.png" alt="İsteğe bağlı Atıf yapanlar bölümleri işaretli ve canlı önizlemede görünen Rapor sayfası" width="100%">
 
-### Atıf dosyası
-
-Teşvik, atama ve yükseltme dosyaları için tek tek atıf listesi: seçilen yılda makalelerinize yapılan atıflar, makaleye göre gruplanmış ve numaralanmış, tam künyeleriyle. Öz atıflar, ön baskılar, tezler, bildiriler ve yalnız arşivde duran kayıtlar nedenleriyle birlikte dışarıda durur. Liste Excel'e aktarılır ya da PDF olur.
-
-<img src="docs/images/tr-citation-file.png" alt="Atıf dosyası: makaleye göre gruplanmış numaralı künyeler, dizin, kanıt ve not sütunları" width="100%">
-
 ### Ayarlar ve güncellemeler
 
 Ayarlar; profil, aralık, dil, veri klasörü, API anahtarları, geçmiş veriler ve dışa aktarmayı içerir. Hakkında bölümü sürümü gösterir ve güncellemeleri denetler; sonuç her zaman gösterilir.
@@ -254,7 +247,6 @@ Her Scholar satırında ve Makaleler sekmesindeki her makalede **Scholar'da gör
 - **Tahmin (Analiz > Eğilim).** Yıl sonuna tahmin içeren tek kesintisiz birikimli çizgi; tahmin bir aralık olarak çizilir. Hız, Scholar anlık görüntüleri arasındaki 30 günlük pencerelerin ortalamasıdır (en yeniden başlayarak en çok altı), aralık pencerelerin ne kadar farklı olduğuna göre belirlenir, ilk tarama hiçbir zaman büyüme sayılmaz ve anlık görüntüler 60 günü kapsayana kadar tahmin gizlidir. Girdiğiniz hedef "<ay yıl> civarında N atıf" verir. Her zaman tahmin olarak etiketlenir; hedef yerel veritabanında saklanır.
 - **En hızlı yükselenler (Analiz > Makaleler).** Son 30 ya da 90 günde en çok kazanan beş makale; dayandığı veri belirtilir (bkz. [Scholar ile OpenAlex aynı sayıda saymaz](#scholar-ile-openalex-aynı-sayıda-saymaz-ve-openalex-geç-kalır)). Sonraki h ve i10 için gerekenler Endeksler sekmesinde ve panel kartlarındadır.
 - **PDF rapor (Rapor sekmesi).** Bir tarih aralığı, rapor dili (Türkçe ya da İngilizce) ve atıf yapanlar listesi ile grafiklerin eklenip eklenmeyeceği seçilir, ardından **PDF oluştur**. Sayfa numaralı A4 PDF; kapak sayfası (profil adı, ORCID kimliği, aralık, oluşturma tarihi), özet göstergeler (toplam, başlangıç yılından beri, h, i10, aralıktaki değişim), makale tablosu (aralık sonunda atıf, aralıkta kazanılan), grafikler (zaman içinde toplam, yıllara göre), isteğe bağlı olarak aralıktaki atıf yapanlar (tarih, başlık, dergi, atıf yapılan makale) ve kaynaklar-ve-yöntem notunu içerir. Rapor bir HTML sayfasıdır (`ui/report.html`); gizli bir pencerede çizilir ve platformun kendi webview yazdırmasıyla PDF'e yazdırılır (WebView2'de `PrintToPdf`, `WKWebView`'da bir `NSPrintOperation`), bu yüzden Türkçe karakterler sistem yazı tipinden gelir. İkisi de aynı A4 sayfaları üretir; macOS'te iş Core Printing ile doğrudan bir PDF dosyasına yönlendirilir, bu yüzden tanımlı bir yazıcı gerekmez.
-- **Atıf dosyası (Rapor sekmesi > Atıf dosyası).** Her satır bir (makaleniz, atıf yapan yayın) çiftidir; iki makalenize atıf yapan bir yayın iki satırdır. Yıl, makale ve yayın türüyle süzülür. Dışarıda kalan her satır nedenini söyler ve tek tıkla listeye alınır; satır menüsünden listeden çıkarabilir, öz atıf kararını düzeltebilir (bu karar uygulamanın her yerinde geçerlidir) ya da yılı değiştirebilirsiniz: çevrimiçi bir yıl, basılı olarak sonraki yıl çıkan bir yayın çevrimiçi yılında listelenir. **Dizin** (SCI-E / SSCI / AHCI, ESCI, Scopus, TR Dizin vb.) hiçbir zaman tahmin edilmez; bir dergi için bir kez girersiniz, o derginin bütün satırlarına uygulanır. Kanıt işareti ve not satıra aittir. OpenAlex'in o makaleye bağlamadığı bir yayın DOI'siyle eklenir ve yenilemelerde silinmez. Cilt, sayı ve sayfa OpenAlex'ten gelir. Uygulama puan hesaplamaz ve bir kurumun formunu taklit etmez. Excel dosyasında liste, dışarıda kalanlar ve formüllü bir özet; PDF'te aynı numaralarla künyeler bulunur.
 - **Excel'e aktarma (Ayarlar > Dışa aktar).** Özet (anlık görüntü geçmişi), Makaleler (bugün / 7 / 30 günlük değişimlerle en son değerler), Makale geçmişi (uzun biçim), Atıf yapanlar ve Yıllık sayfalarını içeren tek bir .xlsx. Başlık satırları kalın ve renkli, sabitlenmiş ve süzülebilir; tarihler gerçek Excel tarihleridir; sayfa adları ve başlıklar arayüz diline göredir. İki CSV dışa aktarması da durur.
 - **Haftalık özet.** Pazartesi günü saat 09:00'da ya da sonrasındaki ilk açılışta (yerel saat), ISO haftasında bir kez, "Bu hafta +N atıf; en çok: <makale> (+k)" bildirimi gösterilir. Haftada veri yoksa atlanır. Anahtar: **Ayarlar > Haftalık özet bildirimi** (varsayılan açık; "Bildirimler" de açık olmalı).
 

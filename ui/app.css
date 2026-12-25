@@ -1395,6 +1395,9 @@ button.nc-line { cursor: pointer; }
 /* ------------------------------------------------------------ citation file (Report page, second view) */
 .rep-view { margin-bottom: 12px; }
 .rep-view button { height: 28px; padding: 0 14px; }
+.rep-view button:disabled { opacity: 0.65; }
+.rep-view button:disabled:hover { background: transparent; }
+.rep-soon { margin-left: 6px; font-size: 11px; font-style: italic; }
 .cf-intro { margin: 0 0 10px; }
 .cf-card { padding: 0; }
 .cf-tools { gap: 8px; padding: 10px 12px; }
